@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tiemdigital",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-10-28",
+  "services": [
+    { "binding": "PLATFORM", "service": "tiemdigital-v2-production" }
+  ]
+}

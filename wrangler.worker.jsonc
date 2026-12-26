@@ -17,10 +17,10 @@
       "database_id": "00000000-0000-0000-0000-000000000000"
     }
   ],
-  "r2_buckets": [
+  "kv_namespaces": [
     {
       "binding": "TICKET_MEDIA",
-      "bucket_name": "tiemdigital-ticket-media-local"
+      "id": "00000000000000000000000000000000"
     }
   ],
   "vars": {
@@ -47,30 +47,16 @@
           "database_id": "00000000-0000-0000-0000-000000000000"
         }
       ],
-      "r2_buckets": [
+      "kv_namespaces": [
         {
           "binding": "TICKET_MEDIA",
-          "bucket_name": "tiemdigital-ticket-media-staging"
+          "id": "00000000000000000000000000000000"
         }
-      ],
-      "queues": {
-        "producers": [
-          {
-            "binding": "EVENTS",
-            "queue": "tiemdigital-v2-events-staging"
-          }
-        ],
-        "consumers": [
-          {
-            "queue": "tiemdigital-v2-events-staging",
-            "dead_letter_queue": "tiemdigital-v2-dlq-staging",
-            "max_retries": 5
-          }
-        ]
-      }
+      ]
     },
     "production": {
       "name": "tiemdigital-v2-production",
+      "workers_dev": true,
       "vars": {
         "ENVIRONMENT": "production",
         "APP_ORIGIN": "https://tiemdigital.pages.dev"
@@ -79,30 +65,15 @@
         {
           "binding": "DB",
           "database_name": "tiemdigital-v2-production",
-          "database_id": "00000000-0000-0000-0000-000000000000"
+          "database_id": "b3b302a6-8db8-4976-86be-ab2d743a78e1"
         }
       ],
-      "r2_buckets": [
+      "kv_namespaces": [
         {
           "binding": "TICKET_MEDIA",
-          "bucket_name": "tiemdigital-ticket-media-production"
+          "id": "2b5a8b7aca184f71b320a9c24b563adc"
         }
-      ],
-      "queues": {
-        "producers": [
-          {
-            "binding": "EVENTS",
-            "queue": "tiemdigital-v2-events"
-          }
-        ],
-        "consumers": [
-          {
-            "queue": "tiemdigital-v2-events",
-            "dead_letter_queue": "tiemdigital-v2-dlq",
-            "max_retries": 5
-          }
-        ]
-      }
+      ]
     }
   }
 }

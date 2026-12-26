@@ -36,7 +36,7 @@ export function StorefrontPage() {
 
   useEffect(() => {
     void apiRequest<{ categories: Category[] }>('/api/catalog/categories')
-      .then((res) => setCategories(res.categories))
+      .then((res) => setCategories(Array.isArray(res?.categories) ? res.categories : []))
       .catch(() => {});
   }, []);
 
@@ -49,8 +49,11 @@ export function StorefrontPage() {
     const qs = params.toString();
 
     void apiRequest<{ products: ProductSummary[] }>(`/api/catalog/products${qs ? `?${qs}` : ''}`)
-      .then((res) => setProducts(res.products))
-      .catch((err) => setError(err instanceof Error ? err.message : 'Không tải được danh mục'))
+      .then((res) => setProducts(Array.isArray(res?.products) ? res.products : []))
+      .catch((err) => {
+        setProducts([]);
+        setError(err instanceof Error ? err.message : 'Không tải được danh mục');
+      })
       .finally(() => setLoading(false));
   }, [selectedCategory, searchText]);
 

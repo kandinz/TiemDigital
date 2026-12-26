@@ -76,7 +76,7 @@ export type SupplierClaimStatus = 'none' | 'pending' | 'recovered' | 'rejected';
 
 export interface Env {
   DB: D1Database;
-  TICKET_MEDIA: R2Bucket;
+  TICKET_MEDIA: KVNamespace;
   ASSETS?: Fetcher;
   EVENTS?: Queue;
   ENVIRONMENT: string;

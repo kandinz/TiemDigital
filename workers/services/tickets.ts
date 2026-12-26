@@ -169,7 +169,7 @@ export async function createCustomerTicket(
 }
 
 /**
- * Lưu ảnh bằng chứng ticket vào R2 riêng tư sau khi xác thực quyền sở hữu, định dạng ảnh và giới hạn 5MB.
+ * Lưu ảnh bằng chứng ticket vào Cloudflare KV riêng tư sau khi xác thực quyền sở hữu, định dạng ảnh và giới hạn 5MB.
  */
 export async function uploadTicketAttachment(
   env: Env,
@@ -201,18 +201,22 @@ export async function uploadTicketAttachment(
 
   const attachmentId = createId('att');
   const safeName = params.fileName.replace(/[^\w.-]/g, '_').slice(0, 120) || 'evidence.png';
-  const r2Key = `tickets/${params.ticketId}/${attachmentId}-${safeName}`;
-  await env.TICKET_MEDIA.put(r2Key, params.bytes, {
-    httpMetadata: { contentType: params.contentType },
+  const storageKey = `tickets/${params.ticketId}/${attachmentId}-${safeName}`;
+  const payload = params.bytes.buffer.slice(
+    params.bytes.byteOffset,
+    params.bytes.byteOffset + params.bytes.byteLength,
+  ) as ArrayBuffer;
+  await env.TICKET_MEDIA.put(storageKey, payload, {
+    metadata: { contentType: params.contentType, fileName: safeName },
   });
 
   const nowMs = params.nowMs ?? Date.now();
   await env.DB.prepare(
     `INSERT INTO ticket_attachments (
-      id, ticket_id, uploaded_by, file_name, content_type, size_bytes, r2_key, created_at
+      id, ticket_id, uploaded_by, file_name, content_type, size_bytes, storage_key, created_at
     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
   )
-    .bind(attachmentId, params.ticketId, params.userId, safeName, params.contentType, params.bytes.byteLength, r2Key, nowMs)
+    .bind(attachmentId, params.ticketId, params.userId, safeName, params.contentType, params.bytes.byteLength, storageKey, nowMs)
     .run();
 
   return {
@@ -229,7 +233,7 @@ export async function uploadTicketAttachment(
 }
 
 /**
- * Đọc ảnh bằng chứng từ R2 riêng tư; từ chối 403 nếu khách A truy cập ảnh của khách B.
+ * Đọc ảnh bằng chứng từ Cloudflare KV riêng tư; từ chối 403 nếu khách A truy cập ảnh của khách B.
  */
 export async function getTicketAttachment(
   env: Env,
@@ -239,7 +243,7 @@ export async function getTicketAttachment(
     requesterId: string;
     requesterRole: UserRole;
   },
-): Promise<{ ok: boolean; statusCode?: 403 | 404; error?: string; object?: R2ObjectBody; contentType?: string; fileName?: string }> {
+): Promise<{ ok: boolean; statusCode?: 403 | 404; error?: string; data?: ArrayBuffer; contentType?: string; fileName?: string }> {
   const ticket = await env.DB.prepare('SELECT user_id FROM tickets WHERE id = ?1')
     .bind(params.ticketId)
     .first<{ user_id: string | null }>();
@@ -251,22 +255,22 @@ export async function getTicketAttachment(
   }
 
   const row = await env.DB.prepare(
-    'SELECT file_name, content_type, r2_key FROM ticket_attachments WHERE id = ?1 AND ticket_id = ?2',
+    'SELECT file_name, content_type, storage_key FROM ticket_attachments WHERE id = ?1 AND ticket_id = ?2',
   )
     .bind(params.attachmentId, params.ticketId)
-    .first<{ file_name: string; content_type: string; r2_key: string }>();
+    .first<{ file_name: string; content_type: string; storage_key: string }>();
   if (!row) {
     return { ok: false, statusCode: 404, error: 'Attachment not found' };
   }
 
-  const object = await env.TICKET_MEDIA.get(row.r2_key);
-  if (!object) {
+  const data = await env.TICKET_MEDIA.get(row.storage_key, { type: 'arrayBuffer' });
+  if (!data) {
     return { ok: false, statusCode: 404, error: 'Attachment object missing in storage' };
   }
 
   return {
     ok: true,
-    object,
+    data,
     contentType: row.content_type,
     fileName: row.file_name,
   };

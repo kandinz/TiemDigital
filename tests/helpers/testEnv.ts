@@ -2,7 +2,7 @@ import type { Env } from '../../workers/types.ts';
 import { setAlertTransport } from '../../workers/services/notifications.ts';
 import { clearSupplierAdapters } from '../../workers/suppliers/registry.ts';
 import { createMockD1 } from './mockD1.ts';
-import { createMockR2 } from './mockR2.ts';
+import { createMockKV } from './mockKV.ts';
 
 export interface TestContext {
   env: Env;
@@ -28,7 +28,7 @@ export interface TestContext {
 export function createTestContext(): TestContext {
   clearSupplierAdapters();
   const { d1 } = createMockD1();
-  const r2 = createMockR2();
+  const kv = createMockKV();
   const alerts: string[] = [];
   setAlertTransport(async (msg) => {
     alerts.push(msg);
@@ -36,7 +36,7 @@ export function createTestContext(): TestContext {
 
   const env: Env = {
     DB: d1,
-    TICKET_MEDIA: r2,
+    TICKET_MEDIA: kv,
     ENVIRONMENT: 'test',
     APP_ORIGIN: 'http://localhost:8787',
     BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32-characters-long',

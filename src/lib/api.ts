@@ -11,21 +11,40 @@ export async function apiRequest<T>(
     headers,
     credentials: 'include',
   });
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
   const text = await response.text();
   let data: unknown = null;
+  let parsedJson = false;
   if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = { error: text };
+    if (contentType.includes('application/json')) {
+      try {
+        data = JSON.parse(text);
+        parsedJson = true;
+      } catch {
+        data = { error: text };
+      }
+    } else {
+      try {
+        data = JSON.parse(text);
+        parsedJson = true;
+      } catch {
+        data = { error: text };
+      }
     }
   }
   if (!response.ok) {
     const message =
-      data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
+      parsedJson &&
+      data &&
+      typeof data === 'object' &&
+      'error' in data &&
+      typeof (data as { error: unknown }).error === 'string'
         ? (data as { error: string }).error
         : `HTTP ${response.status}`;
     throw new Error(message);
+  }
+  if (text && !parsedJson) {
+    throw new Error('Máy chủ API chưa sẵn sàng hoặc trả về dữ liệu không hợp lệ.');
   }
   return data as T;
 }

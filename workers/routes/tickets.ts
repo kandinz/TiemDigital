@@ -164,10 +164,10 @@ ticketRoutes.get('/:id/attachments/:attachmentId', async (c) => {
     requesterId: user.id,
     requesterRole: user.role,
   });
-  if (!result.ok || !result.object) {
+  if (!result.ok || !result.data) {
     return c.json({ error: result.error ?? 'Not found' }, result.statusCode ?? 404);
   }
-  return new Response(result.object.body, {
+  return new Response(result.data, {
     status: 200,
     headers: {
       'Content-Type': result.contentType ?? 'application/octet-stream',

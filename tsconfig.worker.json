@@ -15,5 +15,6 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true
   },
-  "include": ["workers", "tests"]
+  "include": ["workers", "functions", "tests"],
+  "exclude": ["tests/api-client.test.ts"]
 }

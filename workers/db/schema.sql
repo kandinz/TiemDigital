@@ -409,7 +409,7 @@ CREATE TABLE IF NOT EXISTS ticket_attachments (
   file_name TEXT NOT NULL,
   content_type TEXT NOT NULL,
   size_bytes INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 5242880),
-  r2_key TEXT NOT NULL UNIQUE,
+  storage_key TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ticket_attachments_ticket ON ticket_attachments(ticket_id);
