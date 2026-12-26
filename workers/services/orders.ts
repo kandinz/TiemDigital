@@ -1,0 +1,617 @@
+import type { Env, FulfillmentMode, OrderStatus, PaymentMethod, WarrantyType } from '../types.ts';
+import { createDisplayCode, createId } from '../lib/ids.ts';
+import { decryptSecret } from '../lib/crypto.ts';
+import { calculateWarrantyExpiresAt, computeRemainingWarrantyDays } from '../lib/warranty.ts';
+import { sendAdminTelegramAlert } from './notifications.ts';
+import { createPaymentIntent, type PaymentIntentRow } from './payments.ts';
+import { purchaseFromOffers } from './suppliers.ts';
+import { debitWalletAtomic } from './wallet.ts';
+
+export interface OrderRow {
+  id: string;
+  order_code: string;
+  user_id: string;
+  status: OrderStatus;
+  payment_method: PaymentMethod;
+  payment_status: 'unpaid' | 'paid';
+  total_vnd: number;
+  cost_total_vnd: number;
+  idempotency_key: string;
+  customer_note: string;
+  paid_at: number | null;
+  delivered_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface OrderItemRow {
+  id: string;
+  order_id: string;
+  product_id: string;
+  product_name: string;
+  fulfillment_mode: FulfillmentMode;
+  quantity: number;
+  delivered_quantity: number;
+  unit_price_vnd: number;
+  unit_cost_vnd: number;
+  warranty_type: WarrantyType;
+  warranty_duration: number;
+  warranty_terms: string;
+  customer_input_value: string | null;
+}
+
+export interface DeliveredItemRow {
+  id: string;
+  order_id: string;
+  order_item_id: string;
+  payload_encrypted: string;
+  source_type: string;
+  supplier_id: string | null;
+  supplier_purchase_id: string | null;
+  cost_vnd: number;
+  status: 'active' | 'replaced' | 'revoked';
+  replaced_by_item_id: string | null;
+  warranty_type: WarrantyType;
+  warranty_expires_at: number | null;
+  delivered_at: number;
+}
+
+export interface CreateOrderResult {
+  ok: boolean;
+  error?: string;
+  statusCode?: 400 | 402 | 404 | 409;
+  order?: OrderRow;
+  paymentIntent?: PaymentIntentRow | null;
+  replayed?: boolean;
+}
+
+async function createOrderFulfillmentTicket(
+  db: D1Database,
+  params: {
+    userId: string;
+    orderId: string;
+    orderItemId: string;
+    subject: string;
+    description: string;
+    priority: 'normal' | 'high';
+    nowMs: number;
+  },
+): Promise<string> {
+  const ticketId = createId('tkt');
+  const ticketCode = createDisplayCode('TKT');
+  await db
+    .prepare(
+      `INSERT INTO tickets (
+        id, ticket_code, user_id, category, status, priority, subject, description,
+        order_id, order_item_id, created_at, updated_at
+      ) VALUES (?1, ?2, ?3, 'fulfillment_issue', 'open', ?4, ?5, ?6, ?7, ?8, ?9, ?9)`,
+    )
+    .bind(
+      ticketId,
+      ticketCode,
+      params.userId,
+      params.priority,
+      params.subject,
+      params.description,
+      params.orderId,
+      params.orderItemId,
+      params.nowMs,
+    )
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO ticket_messages (id, ticket_id, author_id, author_role, body, created_at)
+       VALUES (?1, ?2, NULL, 'system', ?3, ?4)`,
+    )
+    .bind(createId('msg'), ticketId, params.description, params.nowMs)
+    .run();
+
+  return ticketId;
+}
+
+async function recalculateOrderStatus(db: D1Database, orderId: string, nowMs: number): Promise<OrderStatus> {
+  const totals = await db
+    .prepare(
+      `SELECT SUM(quantity) AS total_qty, SUM(delivered_quantity) AS delivered_qty
+       FROM order_items
+       WHERE order_id = ?1`,
+    )
+    .bind(orderId)
+    .first<{ total_qty: number; delivered_qty: number }>();
+
+  const costRow = await db
+    .prepare(
+      `SELECT COALESCE(SUM(cost_vnd), 0) AS total_cost
+       FROM delivered_items
+       WHERE order_id = ?1 AND status != 'revoked'`,
+    )
+    .bind(orderId)
+    .first<{ total_cost: number }>();
+
+  const totalQty = totals?.total_qty ?? 0;
+  const deliveredQty = totals?.delivered_qty ?? 0;
+  let nextStatus: OrderStatus = 'preparing';
+  if (totalQty > 0 && deliveredQty >= totalQty) {
+    nextStatus = 'delivered';
+  } else if (deliveredQty > 0) {
+    nextStatus = 'partial';
+  }
+
+  await db
+    .prepare(
+      `UPDATE orders
+       SET status = ?1,
+           cost_total_vnd = ?2,
+           delivered_at = CASE WHEN ?1 = 'delivered' THEN COALESCE(delivered_at, ?3) ELSE delivered_at END,
+           updated_at = ?3
+       WHERE id = ?4`,
+    )
+    .bind(nextStatus, costRow?.total_cost ?? 0, nowMs, orderId)
+    .run();
+
+  return nextStatus;
+}
+
+/**
+ * Thực thi xuất kho riêng, mua đa NCC hoặc tạo hàng chờ giao tay cho đơn hàng đã thanh toán.
+ */
+export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Date.now()): Promise<OrderStatus> {
+  const db = env.DB;
+  const order = await db
+    .prepare('SELECT * FROM orders WHERE id = ?1')
+    .bind(orderId)
+    .first<OrderRow>();
+  if (!order || order.payment_status !== 'paid') {
+    throw new Error(`Order ${orderId} is missing or unpaid`);
+  }
+
+  const itemsRes = await db
+    .prepare('SELECT * FROM order_items WHERE order_id = ?1')
+    .bind(orderId)
+    .all<OrderItemRow>();
+
+  for (const item of itemsRes.results) {
+    let remaining = Math.max(0, item.quantity - item.delivered_quantity);
+    if (remaining === 0) {
+      continue;
+    }
+
+    // Bước 1: Nếu hỗ trợ kho riêng, xuất các mã available nguyên tử và tính hạn bảo hành.
+    if (item.fulfillment_mode === 'stock' || item.fulfillment_mode === 'stock_then_supplier') {
+      const expiresAt = calculateWarrantyExpiresAt(item.warranty_type, item.warranty_duration, nowMs);
+      let stockDelivered = 0;
+
+      for (let i = 0; i < remaining; i += 1) {
+        const claimed = await db
+          .prepare(
+            `UPDATE stock_items
+             SET status = 'sold', order_item_id = ?1, sold_at = ?2
+             WHERE id = (
+               SELECT id FROM stock_items
+               WHERE product_id = ?3 AND status = 'available'
+               ORDER BY created_at ASC
+               LIMIT 1
+             )
+             RETURNING id, payload_encrypted, cost_vnd`,
+          )
+          .bind(item.id, nowMs, item.product_id)
+          .first<{ id: string; payload_encrypted: string; cost_vnd: number }>();
+
+        if (!claimed) {
+          break;
+        }
+
+        const deliveredId = createId('dlv');
+        await db
+          .prepare(
+            `INSERT INTO delivered_items (
+              id, order_id, order_item_id, payload_encrypted, source_type,
+              cost_vnd, status, warranty_type, warranty_expires_at, delivered_at, created_at
+            ) VALUES (?1, ?2, ?3, ?4, 'stock', ?5, 'active', ?6, ?7, ?8, ?8)`,
+          )
+          .bind(
+            deliveredId,
+            orderId,
+            item.id,
+            claimed.payload_encrypted,
+            claimed.cost_vnd,
+            item.warranty_type,
+            expiresAt,
+            nowMs,
+          )
+          .run();
+
+        await db
+          .prepare('UPDATE stock_items SET delivered_item_id = ?1 WHERE id = ?2')
+          .bind(deliveredId, claimed.id)
+          .run();
+
+        stockDelivered += 1;
+      }
+
+      remaining -= stockDelivered;
+
+      const prod = await db
+        .prepare('SELECT low_stock_threshold, name FROM products WHERE id = ?1')
+        .bind(item.product_id)
+        .first<{ low_stock_threshold: number; name: string }>();
+      const stockCountRow = await db
+        .prepare(`SELECT COUNT(*) AS cnt FROM stock_items WHERE product_id = ?1 AND status = 'available'`)
+        .bind(item.product_id)
+        .first<{ cnt: number }>();
+      if (prod && prod.low_stock_threshold > 0 && (stockCountRow?.cnt ?? 0) <= prod.low_stock_threshold) {
+        await sendAdminTelegramAlert(
+          env,
+          `[STOCK] Low stock alert: ${prod.name} has ${stockCountRow?.cnt ?? 0} available (threshold ${prod.low_stock_threshold})`,
+        );
+      }
+    }
+
+    // Bước 2: Phần thiếu chuyển sang NCC hoặc tạo ticket giao tay / hết kho.
+    if (remaining > 0) {
+      if (item.fulfillment_mode === 'supplier' || item.fulfillment_mode === 'stock_then_supplier') {
+        await purchaseFromOffers(env, {
+          userId: order.user_id,
+          orderItem: {
+            id: item.id,
+            order_id: item.order_id,
+            product_id: item.product_id,
+            product_name: item.product_name,
+            unit_price_vnd: item.unit_price_vnd,
+            warranty_type: item.warranty_type,
+            warranty_duration: item.warranty_duration,
+            customer_input_value: item.customer_input_value,
+          },
+          quantityNeeded: remaining,
+          nowMs,
+        });
+      } else if (item.fulfillment_mode === 'manual') {
+        const inputInfo = item.customer_input_value
+          ? ` Thông tin khách nhập: ${item.customer_input_value}.`
+          : '';
+        const ticketId = await createOrderFulfillmentTicket(db, {
+          userId: order.user_id,
+          orderId,
+          orderItemId: item.id,
+          priority: 'normal',
+          subject: `Giao tay đơn ${order.order_code}: ${item.product_name} (x${remaining})`,
+          description: `Đơn hàng ${order.order_code} đã thanh toán, cần admin thực hiện giao tay ${remaining} sản phẩm ${item.product_name}.${inputInfo}`,
+          nowMs,
+        });
+        await sendAdminTelegramAlert(
+          env,
+          `[MANUAL] New manual fulfillment order ${order.order_code} (${item.product_name} x${remaining}) -> ticket ${ticketId}`,
+        );
+      } else {
+        const ticketId = await createOrderFulfillmentTicket(db, {
+          userId: order.user_id,
+          orderId,
+          orderItemId: item.id,
+          priority: 'high',
+          subject: `Hết kho giao ${remaining} sản phẩm ${item.product_name} (đơn ${order.order_code})`,
+          description: `Kho riêng không đủ hàng để giao ${remaining} sản phẩm ${item.product_name}. Hệ thống không tự hoàn tiền; admin vui lòng bổ sung kho hoặc xử lý ticket.`,
+          nowMs,
+        });
+        await sendAdminTelegramAlert(
+          env,
+          `[STOCK] Out of stock for order ${order.order_code} (${item.product_name}, missing ${remaining}) -> ticket ${ticketId}`,
+        );
+      }
+    }
+
+    await db
+      .prepare(
+        `UPDATE order_items
+         SET delivered_quantity = (
+           SELECT COUNT(*) FROM delivered_items WHERE order_item_id = ?1 AND status = 'active'
+         ), updated_at = ?2
+         WHERE id = ?1`,
+      )
+      .bind(item.id, nowMs)
+      .run();
+  }
+
+  return recalculateOrderStatus(db, orderId, nowMs);
+}
+
+/**
+ * Tạo đơn hàng mới an toàn, idempotent theo (user_id, idempotency_key) và chụp lại giá + điều khoản bảo hành.
+ */
+export async function createOrder(
+  env: Env,
+  params: {
+    userId: string;
+    items: Array<{ productId: string; quantity: number; customerInputValue?: string }>;
+    paymentMethod: PaymentMethod;
+    idempotencyKey: string;
+    customerNote?: string;
+    nowMs?: number;
+  },
+): Promise<CreateOrderResult> {
+  const db = env.DB;
+  const nowMs = params.nowMs ?? Date.now();
+
+  // Bước 1: Kiểm tra chống bấm mua trùng cùng idempotencyKey.
+  const existing = await db
+    .prepare('SELECT * FROM orders WHERE user_id = ?1 AND idempotency_key = ?2')
+    .bind(params.userId, params.idempotencyKey)
+    .first<OrderRow>();
+  if (existing) {
+    const intent = await db
+      .prepare('SELECT * FROM payment_intents WHERE order_id = ?1 ORDER BY created_at DESC LIMIT 1')
+      .bind(existing.id)
+      .first<PaymentIntentRow>();
+    return { ok: true, order: existing, paymentIntent: intent ?? null, replayed: true };
+  }
+
+  if (params.items.length === 0) {
+    return { ok: false, error: 'Order must contain at least one item', statusCode: 400 };
+  }
+
+  // Bước 2: Đọc và xác thực từng sản phẩm đang hoạt động cùng trường nhập liệu khách (nếu bắt buộc).
+  const snapshots: Array<{
+    productId: string;
+    productName: string;
+    fulfillmentMode: FulfillmentMode;
+    quantity: number;
+    unitPriceVnd: number;
+    unitCostVnd: number;
+    warrantyType: WarrantyType;
+    warrantyDuration: number;
+    warrantyTerms: string;
+    customerInputValue: string | null;
+  }> = [];
+
+  let totalVnd = 0;
+  for (const item of params.items) {
+    if (!Number.isInteger(item.quantity) || item.quantity <= 0 || item.quantity > 50) {
+      return { ok: false, error: 'Invalid item quantity (1-50)', statusCode: 400 };
+    }
+    const product = await db
+      .prepare('SELECT * FROM products WHERE id = ?1')
+      .bind(item.productId)
+      .first<{
+        id: string;
+        name: string;
+        fulfillment_mode: FulfillmentMode;
+        cost_vnd: number;
+        price_vnd: number;
+        sale_status: string;
+        warranty_type: WarrantyType;
+        warranty_duration: number;
+        warranty_terms: string;
+        customer_input_required: number;
+        customer_input_label: string;
+      }>();
+
+    if (!product) {
+      return { ok: false, error: `Product not found: ${item.productId}`, statusCode: 404 };
+    }
+    if (product.sale_status !== 'active') {
+      return { ok: false, error: `Product is temporarily unavailable: ${product.name}`, statusCode: 409 };
+    }
+    const cleanInput = item.customerInputValue?.trim() ?? '';
+    if (product.customer_input_required === 1 && !cleanInput) {
+      return {
+        ok: false,
+        error: `Missing required customer input: ${product.customer_input_label || product.name}`,
+        statusCode: 400,
+      };
+    }
+
+    snapshots.push({
+      productId: product.id,
+      productName: product.name,
+      fulfillmentMode: product.fulfillment_mode,
+      quantity: item.quantity,
+      unitPriceVnd: product.price_vnd,
+      unitCostVnd: product.cost_vnd,
+      warrantyType: product.warranty_type,
+      warrantyDuration: product.warranty_duration,
+      warrantyTerms: product.warranty_terms,
+      customerInputValue: cleanInput || null,
+    });
+    totalVnd += product.price_vnd * item.quantity;
+  }
+
+  const orderId = createId('ord');
+  const orderCode = createDisplayCode('TD');
+
+  // Bước 3: Nếu trả bằng ví, trừ tiền ví nguyên tử trước khi kích hoạt giao hàng.
+  if (params.paymentMethod === 'wallet') {
+    const debit = await debitWalletAtomic(db, {
+      userId: params.userId,
+      amountVnd: totalVnd,
+      entryType: 'order_debit',
+      referenceType: 'order',
+      referenceId: params.idempotencyKey,
+      idempotencyKey: `order_pay_${params.userId}_${params.idempotencyKey}`,
+      note: `Wallet payment for order ${orderCode}`,
+      nowMs,
+    });
+    if (!debit.ok) {
+      return { ok: false, error: 'Insufficient wallet balance', statusCode: 402 };
+    }
+    if (debit.replayed) {
+      const replayOrder = await db
+        .prepare('SELECT * FROM orders WHERE user_id = ?1 AND idempotency_key = ?2')
+        .bind(params.userId, params.idempotencyKey)
+        .first<OrderRow>();
+      if (replayOrder) {
+        return { ok: true, order: replayOrder, paymentIntent: null, replayed: true };
+      }
+    }
+  }
+
+  // Bước 4: Lưu bản ghi đơn hàng và order_items đã chụp giá/bảo hành.
+  try {
+    await db
+      .prepare(
+        `INSERT INTO orders (
+          id, order_code, user_id, status, payment_method, payment_status,
+          total_vnd, cost_total_vnd, idempotency_key, customer_note, paid_at, created_at, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?11)`,
+      )
+      .bind(
+        orderId,
+        orderCode,
+        params.userId,
+        params.paymentMethod === 'wallet' ? 'preparing' : 'pending_payment',
+        params.paymentMethod,
+        params.paymentMethod === 'wallet' ? 'paid' : 'unpaid',
+        totalVnd,
+        params.idempotencyKey,
+        params.customerNote?.trim() ?? '',
+        params.paymentMethod === 'wallet' ? nowMs : null,
+        nowMs,
+      )
+      .run();
+  } catch {
+    const replayOrder = await db
+      .prepare('SELECT * FROM orders WHERE user_id = ?1 AND idempotency_key = ?2')
+      .bind(params.userId, params.idempotencyKey)
+      .first<OrderRow>();
+    if (replayOrder) {
+      return { ok: true, order: replayOrder, paymentIntent: null, replayed: true };
+    }
+    throw new Error(`Failed to insert order for userId=${params.userId}`);
+  }
+
+  for (const snap of snapshots) {
+    await db
+      .prepare(
+        `INSERT INTO order_items (
+          id, order_id, product_id, product_name, fulfillment_mode, quantity, delivered_quantity,
+          unit_price_vnd, unit_cost_vnd, warranty_type, warranty_duration, warranty_terms,
+          customer_input_value, created_at, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)`,
+      )
+      .bind(
+        createId('oi'),
+        orderId,
+        snap.productId,
+        snap.productName,
+        snap.fulfillmentMode,
+        snap.quantity,
+        snap.unitPriceVnd,
+        snap.unitCostVnd,
+        snap.warrantyType,
+        snap.warrantyDuration,
+        snap.warrantyTerms,
+        snap.customerInputValue,
+        nowMs,
+      )
+      .run();
+  }
+
+  // Bước 5: Kích hoạt giao hàng ngay với thanh toán ví, hoặc tạo mã VietQR Nam A Bank.
+  let paymentIntent: PaymentIntentRow | null = null;
+  if (params.paymentMethod === 'wallet') {
+    await fulfillOrder(env, orderId, nowMs);
+  } else {
+    paymentIntent = await createPaymentIntent(db, {
+      kind: 'order',
+      userId: params.userId,
+      orderId,
+      originalVnd: totalVnd,
+      addInfo: orderCode,
+      nowMs,
+    });
+  }
+
+  const finalOrder = await db
+    .prepare('SELECT * FROM orders WHERE id = ?1')
+    .bind(orderId)
+    .first<OrderRow>();
+
+  return { ok: true, order: finalOrder!, paymentIntent, replayed: false };
+}
+
+/**
+ * Chuyển đổi đơn hàng sang DTO trả về cho khách: giải mã hàng đã giao nhưng TUYỆT ĐỐI KHÔNG lộ giá vốn hay tên NCC.
+ */
+export async function toCustomerOrderDetail(
+  env: Env,
+  order: OrderRow,
+  nowMs: number = Date.now(),
+) {
+  const itemsRes = await env.DB.prepare('SELECT * FROM order_items WHERE order_id = ?1')
+    .bind(order.id)
+    .all<OrderItemRow>();
+
+  const deliveredRes = await env.DB.prepare(
+    'SELECT * FROM delivered_items WHERE order_id = ?1 ORDER BY delivered_at ASC',
+  )
+    .bind(order.id)
+    .all<DeliveredItemRow>();
+
+  const deliveredByItem = new Map<string, Array<Record<string, unknown>>>();
+  for (const unit of deliveredRes.results) {
+    let payload: string | null = null;
+    try {
+      payload = await decryptSecret(unit.payload_encrypted, env.DELIVERY_KEY);
+    } catch {
+      payload = null;
+    }
+
+    const list = deliveredByItem.get(unit.order_item_id) ?? [];
+    list.push({
+      id: unit.id,
+      payload,
+      status: unit.status,
+      replacedByItemId: unit.replaced_by_item_id,
+      warrantyType: unit.warranty_type,
+      warrantyExpiresAt: unit.warranty_expires_at,
+      remainingWarrantyDays: computeRemainingWarrantyDays(unit.warranty_type, unit.warranty_expires_at, nowMs),
+      deliveredAt: unit.delivered_at,
+    });
+    deliveredByItem.set(unit.order_item_id, list);
+  }
+
+  const paymentIntent = await env.DB.prepare(
+    'SELECT id, status, original_vnd, discount_vnd, payable_vnd, bank_code, account_number, account_name, qr_url, expires_at FROM payment_intents WHERE order_id = ?1 ORDER BY created_at DESC LIMIT 1',
+  )
+    .bind(order.id)
+    .first<Record<string, unknown>>();
+
+  return {
+    id: order.id,
+    orderCode: order.order_code,
+    status: order.status,
+    paymentMethod: order.payment_method,
+    paymentStatus: order.payment_status,
+    totalVnd: order.total_vnd,
+    customerNote: order.customer_note,
+    paidAt: order.paid_at,
+    deliveredAt: order.delivered_at,
+    createdAt: order.created_at,
+    paymentIntent: paymentIntent
+      ? {
+          id: paymentIntent.id,
+          status: paymentIntent.status,
+          originalVnd: paymentIntent.original_vnd,
+          discountVnd: paymentIntent.discount_vnd,
+          payableVnd: paymentIntent.payable_vnd,
+          bankCode: paymentIntent.bank_code,
+          accountNumber: paymentIntent.account_number,
+          accountName: paymentIntent.account_name,
+          qrUrl: paymentIntent.qr_url,
+          expiresAt: paymentIntent.expires_at,
+        }
+      : null,
+    items: itemsRes.results.map((item) => ({
+      id: item.id,
+      productId: item.product_id,
+      productName: item.product_name,
+      quantity: item.quantity,
+      deliveredQuantity: item.delivered_quantity,
+      unitPriceVnd: item.unit_price_vnd,
+      warrantyType: item.warranty_type,
+      warrantyDuration: item.warranty_duration,
+      warrantyTerms: item.warranty_terms,
+      customerInputValue: item.customer_input_value,
+      deliveredUnits: deliveredByItem.get(item.id) ?? [],
+    })),
+  };
+}

@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+:root {
+  --surface-canvas: #f7f8fa;
+  --surface-card: #ffffff;
+  --surface-subtle: #eff2f6;
+  --ink-primary: #0f172a;
+  --ink-muted: #526075;
+  --border-hairline: #e4e8ef;
+  --brand-primary: #0b6e4f;
+  --brand-primary-hover: #08563e;
+  --brand-soft: #eaf5f1;
+  --accent-amber: #c26d0e;
+  --accent-amber-soft: #fef4e6;
+  --accent-danger: #c81e1e;
+  --accent-danger-soft: #fdeeee;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.card-surface {
+  background: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+}
+
+.btn-primary {
+  background: var(--brand-primary);
+  color: #ffffff;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color 140ms ease;
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--brand-primary-hover);
+}
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: #ffffff;
+  color: var(--ink-primary);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  font-weight: 500;
+  transition: background-color 140ms ease;
+}
+.btn-secondary:hover:not(:disabled) {
+  background: var(--surface-subtle);
+}
+
+.input-field {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #d5dce6;
+  border-radius: 8px;
+  padding: 0.56rem 0.75rem;
+  font-size: 0.875rem;
+  color: var(--ink-primary);
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.input-field:focus {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 3px rgba(11, 110, 79, 0.12);
+}

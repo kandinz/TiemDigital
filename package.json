@@ -1,0 +1,37 @@
+{
+  "name": "tiemdigital-v2",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:worker": "wrangler dev --config wrangler.worker.jsonc",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "test": "vitest run",
+    "db:init:local": "wrangler d1 execute tiemdigital-local --local --config wrangler.worker.jsonc --file=workers/db/schema.sql",
+    "db:seed:local": "wrangler d1 execute tiemdigital-local --local --config wrangler.worker.jsonc --file=workers/db/seed.sql",
+    "deploy": "node scripts/deploy.mjs"
+  },
+  "dependencies": {
+    "better-auth": "^1.7.32",
+    "hono": "^5.0.5",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250610.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
