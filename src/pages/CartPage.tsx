@@ -5,7 +5,9 @@ import { useAuth } from '../lib/authContext.tsx';
 import { useCart } from '../lib/cartContext.tsx';
 import { formatVnd } from '../lib/format.ts';
 import { Link, useRouter } from '../lib/router.tsx';
+import { showToast } from '../lib/toast.ts';
 
+/** Trang giỏ hàng gộp nhiều sản phẩm và chọn thanh toán qua QR hoặc ví. */
 export function CartPage() {
   const { user, walletBalanceVnd, refreshMe } = useAuth();
   const { items, totalVnd, updateQuantity, updateInput, removeItem, clearCart } = useCart();
@@ -56,11 +58,15 @@ export function CartPage() {
 
   if (items.length === 0) {
     return (
-      <div className="card-surface mx-auto max-w-lg p-10 text-center space-y-3">
-        <ShoppingBag className="mx-auto h-8 w-8 text-[#94A3B8]" />
-        <h1 className="text-lg font-bold text-[#0F172A]">Giỏ hàng trống</h1>
-        <p className="text-sm text-[#526075]">Chọn thêm sản phẩm trong cửa hàng để thanh toán gộp một lần.</p>
-        <Link to="/" className="btn-primary inline-flex px-4 py-2 text-sm">Khám phá sản phẩm</Link>
+      <div className="card-surface mx-auto max-w-lg space-y-3 p-10 text-center">
+        <ShoppingBag className="mx-auto h-9 w-9 text-zinc-400" />
+        <h1 className="text-lg font-bold text-zinc-950 dark:text-zinc-100">Giỏ hàng trống</h1>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          Chọn thêm sản phẩm trong cửa hàng để thanh toán gộp một lần.
+        </p>
+        <Link to="/" className="btn-primary inline-flex px-5 py-2.5 text-sm">
+          Khám phá sản phẩm
+        </Link>
       </div>
     );
   }
@@ -69,16 +75,36 @@ export function CartPage() {
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      <div className="lg:col-span-2 space-y-3">
-        <h1 className="text-xl font-bold text-[#0F172A]">Giỏ hàng ({items.length} sản phẩm)</h1>
+      <div className="space-y-3 lg:col-span-2">
+        <div className="flex items-center justify-between">
+          <h1 className="text-xl font-bold text-zinc-950 dark:text-zinc-50">
+            Giỏ hàng ({items.length} sản phẩm)
+          </h1>
+          <button
+            type="button"
+            onClick={() => {
+              clearCart();
+              showToast('Đã xóa toàn bộ giỏ hàng.', 'info');
+            }}
+            className="cursor-pointer text-xs font-medium text-zinc-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400"
+          >
+            Xóa hết
+          </button>
+        </div>
+
         {items.map((item) => (
-          <div key={item.productId} className="card-surface p-5 space-y-3">
+          <div key={item.productId} className="card-surface space-y-3 p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <Link to={`/products/${item.slug}`} className="font-semibold text-[#0F172A] hover:text-[#0B6E4F]">
+              <div className="min-w-0">
+                <Link
+                  to={`/products/${item.slug}`}
+                  className="font-semibold text-zinc-950 hover:text-cyan-700 dark:text-zinc-100 dark:hover:text-cyan-300"
+                >
                   {item.name}
                 </Link>
-                <div className="font-mono-num text-sm text-[#526075]">{formatVnd(item.priceVnd)} / món</div>
+                <div className="font-mono-num text-sm text-zinc-500 dark:text-zinc-400">
+                  {formatVnd(item.priceVnd)} / món
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -87,12 +113,12 @@ export function CartPage() {
                   max={50}
                   value={item.quantity}
                   onChange={(e) => updateQuantity(item.productId, Number(e.target.value) || 1)}
-                  className="input-field w-20 text-center font-mono-num"
+                  className="input-field font-mono-num w-20 text-center"
                 />
                 <button
                   type="button"
                   onClick={() => removeItem(item.productId)}
-                  className="btn-secondary p-2 text-[#9B1C1C] cursor-pointer"
+                  className="btn-secondary cursor-pointer p-2 text-red-600 hover:border-red-500/40 hover:bg-red-500/10 dark:text-red-400"
                   title="Xóa"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -101,8 +127,8 @@ export function CartPage() {
             </div>
             {item.customerInputRequired && (
               <div className="space-y-1">
-                <label className="text-xs font-medium text-[#0F172A]">
-                  {item.customerInputLabel || 'Thông tin tài khoản'} <span className="text-[#C81E1E]">*</span>
+                <label className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                  {item.customerInputLabel || 'Thông tin tài khoản'} <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -117,38 +143,44 @@ export function CartPage() {
         ))}
       </div>
 
-      <aside className="card-surface p-6 space-y-4 h-fit">
-        <h2 className="text-base font-bold text-[#0F172A]">Thanh toán đơn gộp</h2>
+      <aside className="card-surface h-fit space-y-4 p-6 lg:sticky lg:top-24">
+        <h2 className="text-base font-bold text-zinc-950 dark:text-zinc-100">Thanh toán đơn gộp</h2>
         <div className="space-y-2">
           <button
             type="button"
             onClick={() => setPaymentMethod('bank_qr')}
-            className={`flex w-full items-center gap-2.5 rounded-lg border p-3 text-left text-sm cursor-pointer ${
-              paymentMethod === 'bank_qr' ? 'border-[#0B6E4F] bg-[#EAF5F1]/60' : 'border-[#E4E8EF]'
+            className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl border p-3 text-left text-sm transition-colors ${
+              paymentMethod === 'bank_qr'
+                ? 'border-cyan-500 bg-cyan-500/10 dark:border-cyan-400 dark:bg-cyan-400/10'
+                : 'border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950/50'
             }`}
           >
-            <QrCode className="h-4 w-4 text-[#0B6E4F]" />
-            <span>QR Nam A Bank</span>
+            <QrCode className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
+            <span>Chuyển khoản VietQR</span>
           </button>
           <button
             type="button"
             onClick={() => setPaymentMethod('wallet')}
-            className={`flex w-full items-center gap-2.5 rounded-lg border p-3 text-left text-sm cursor-pointer ${
-              paymentMethod === 'wallet' ? 'border-[#0B6E4F] bg-[#EAF5F1]/60' : 'border-[#E4E8EF]'
+            className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl border p-3 text-left text-sm transition-colors ${
+              paymentMethod === 'wallet'
+                ? 'border-cyan-500 bg-cyan-500/10 dark:border-cyan-400 dark:bg-cyan-400/10'
+                : 'border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950/50'
             }`}
           >
-            <Wallet className="h-4 w-4 text-[#0B6E4F]" />
-            <span>Ví ({formatVnd(walletBalanceVnd)})</span>
+            <Wallet className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
+            <span className="font-mono-num">Ví ({formatVnd(walletBalanceVnd)})</span>
           </button>
         </div>
 
-        <div className="flex items-center justify-between border-t border-[#EFF2F6] pt-3">
-          <span className="text-sm text-[#526075]">Tổng cộng</span>
-          <span className="font-mono-num text-xl font-bold text-[#0F172A]">{formatVnd(totalVnd)}</span>
+        <div className="flex items-center justify-between border-t border-zinc-200/80 pt-3.5 dark:border-zinc-800/80">
+          <span className="text-sm text-zinc-500 dark:text-zinc-400">Tổng cộng</span>
+          <span className="font-mono-num text-xl font-bold text-zinc-950 dark:text-zinc-50">
+            {formatVnd(totalVnd)}
+          </span>
         </div>
 
         {error && (
-          <div className="rounded-lg border border-[#F7C3C3] bg-[#FDEEEE] px-3 py-2 text-xs text-[#9B1C1C]">
+          <div className="rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
             {error}
           </div>
         )}
@@ -157,7 +189,7 @@ export function CartPage() {
           type="button"
           disabled={submitting || (paymentMethod === 'wallet' && Boolean(user) && !walletEnough)}
           onClick={() => void handleCheckout()}
-          className="btn-primary w-full py-2.5 text-sm cursor-pointer"
+          className="btn-primary w-full cursor-pointer py-2.5 text-sm"
         >
           {submitting
             ? 'Đang tạo đơn...'
@@ -165,7 +197,7 @@ export function CartPage() {
               ? 'Đăng nhập để thanh toán'
               : paymentMethod === 'wallet'
                 ? 'Thanh toán bằng ví'
-                : 'Tạo mã QR Nam A Bank'}
+                : 'Tạo mã QR thanh toán'}
         </button>
       </aside>
     </div>

@@ -16,6 +16,8 @@ import { adminTicketRoutes } from './routes/admin/tickets.ts';
 import { adminPaymentRoutes } from './routes/admin/payments.ts';
 import { adminSupplierRoutes } from './routes/admin/suppliers.ts';
 import { adminFinanceRoutes } from './routes/admin/finance.ts';
+import { adminUserRoutes } from './routes/admin/users.ts';
+import { adminSettingsRoutes } from './routes/admin/settings.ts';
 import { hubRoutes } from './routes/hub.ts';
 import { fulfillOrder } from './services/orders.ts';
 import { registerBuiltinAdapters } from './suppliers/adapters/builtin.ts';
@@ -57,6 +59,8 @@ adminApi.route('/tickets', adminTicketRoutes);
 adminApi.route('/payments', adminPaymentRoutes);
 adminApi.route('/suppliers', adminSupplierRoutes);
 adminApi.route('/finance', adminFinanceRoutes);
+adminApi.route('/users', adminUserRoutes);
+adminApi.route('/settings', adminSettingsRoutes);
 
 app.route('/api/admin', adminApi);
 

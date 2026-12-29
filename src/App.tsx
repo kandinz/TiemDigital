@@ -1,7 +1,9 @@
 import { Layout } from './components/Layout.tsx';
+import { Toaster } from './components/Toaster.tsx';
 import { AuthProvider } from './lib/authContext.tsx';
 import { CartProvider } from './lib/cartContext.tsx';
 import { RouterProvider, matchRoute, useRouter } from './lib/router.tsx';
+import { ThemeProvider } from './lib/themeContext.tsx';
 import { AccountPage } from './pages/AccountPage.tsx';
 import { AuthPage } from './pages/AuthPage.tsx';
 import { CartPage } from './pages/CartPage.tsx';
@@ -14,19 +16,36 @@ import { StorefrontPage } from './pages/StorefrontPage.tsx';
 import { TicketDetailPage } from './pages/TicketDetailPage.tsx';
 import { TicketsPage } from './pages/TicketsPage.tsx';
 import { WalletPage } from './pages/WalletPage.tsx';
+import { AdminAudit } from './pages/admin/AdminAudit.tsx';
 import { AdminDashboard } from './pages/admin/AdminDashboard.tsx';
 import { AdminFinance } from './pages/admin/AdminFinance.tsx';
 import { AdminLayout } from './pages/admin/AdminLayout.tsx';
 import { AdminOrders } from './pages/admin/AdminOrders.tsx';
 import { AdminPayments } from './pages/admin/AdminPayments.tsx';
 import { AdminProducts } from './pages/admin/AdminProducts.tsx';
+import { AdminSettings } from './pages/admin/AdminSettings.tsx';
 import { AdminStock } from './pages/admin/AdminStock.tsx';
+import { AdminSupplierPurchases } from './pages/admin/AdminSupplierPurchases.tsx';
 import { AdminSuppliers } from './pages/admin/AdminSuppliers.tsx';
 import { AdminTickets } from './pages/admin/AdminTickets.tsx';
+import { AdminUsers } from './pages/admin/AdminUsers.tsx';
 
-function RouteSwitch() {
-  const { path } = useRouter();
+function AdminRoutes({ path }: { path: string }) {
+  if (path === '/admin/orders') return <AdminOrders />;
+  if (path === '/admin/products') return <AdminProducts />;
+  if (path === '/admin/stock') return <AdminStock />;
+  if (path === '/admin/suppliers') return <AdminSuppliers />;
+  if (path === '/admin/supplier-purchases') return <AdminSupplierPurchases />;
+  if (path === '/admin/users') return <AdminUsers />;
+  if (path === '/admin/payments') return <AdminPayments />;
+  if (path === '/admin/finance') return <AdminFinance />;
+  if (path === '/admin/tickets') return <AdminTickets />;
+  if (path === '/admin/audit') return <AdminAudit />;
+  if (path === '/admin/settings') return <AdminSettings />;
+  return <AdminDashboard />;
+}
 
+function StorefrontRoutes({ path }: { path: string }) {
   if (path === '/') return <StorefrontPage />;
   if (path === '/auth') return <AuthPage />;
   if (path === '/cart') return <CartPage />;
@@ -50,29 +69,38 @@ function RouteSwitch() {
   const ticketMatch = matchRoute('/tickets/:id', path);
   if (ticketMatch) return <TicketDetailPage ticketId={ticketMatch.id} />;
 
-  if (path === '/admin') return <AdminLayout><AdminDashboard /></AdminLayout>;
-  if (path === '/admin/tickets') return <AdminLayout><AdminTickets /></AdminLayout>;
-  if (path === '/admin/orders') return <AdminLayout><AdminOrders /></AdminLayout>;
-  if (path === '/admin/products') return <AdminLayout><AdminProducts /></AdminLayout>;
-  if (path === '/admin/stock') return <AdminLayout><AdminStock /></AdminLayout>;
-  if (path === '/admin/payments') return <AdminLayout><AdminPayments /></AdminLayout>;
-  if (path === '/admin/suppliers') return <AdminLayout><AdminSuppliers /></AdminLayout>;
-  if (path === '/admin/finance') return <AdminLayout><AdminFinance /></AdminLayout>;
-
   return <StorefrontPage />;
 }
 
+function RouteSwitch() {
+  const { path } = useRouter();
+  if (path === '/admin' || path.startsWith('/admin/')) {
+    return (
+      <AdminLayout>
+        <AdminRoutes path={path} />
+      </AdminLayout>
+    );
+  }
+  return (
+    <Layout>
+      <StorefrontRoutes path={path} />
+    </Layout>
+  );
+}
+
+/** Gốc ứng dụng kết nối Theme, Router, Auth, Cart và hệ thống Toast. */
 export function App() {
   return (
-    <RouterProvider>
-      <AuthProvider>
-        <CartProvider>
-          <Layout>
+    <ThemeProvider>
+      <RouterProvider>
+        <AuthProvider>
+          <CartProvider>
             <RouteSwitch />
-          </Layout>
-        </CartProvider>
-      </AuthProvider>
-    </RouterProvider>
+            <Toaster />
+          </CartProvider>
+        </AuthProvider>
+      </RouterProvider>
+    </ThemeProvider>
   );
 }
 

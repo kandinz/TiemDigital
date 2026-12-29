@@ -7,13 +7,27 @@ import { creditWalletAtomic, debitWalletAtomic, reconcileWallets } from '../../s
 export const adminFinanceRoutes = new Hono<AppEnv>();
 
 adminFinanceRoutes.get('/ledger', async (c) => {
-  const rows = await c.env.DB.prepare(
+  const entryType = c.req.query('type')?.trim();
+  const where = entryType ? 'WHERE l.entry_type = ?1' : '';
+  const ledgerStmt = c.env.DB.prepare(
     `SELECT l.*, u.username AS user_username
      FROM wallet_ledger l
      JOIN user u ON u.id = l.user_id
+     ${where}
      ORDER BY l.created_at DESC, l.rowid DESC
-     LIMIT 150`,
-  ).all();
+     LIMIT 200`,
+  );
+
+  const [rows, walletSum, topupSum, debitSum] = await Promise.all([
+    (entryType ? ledgerStmt.bind(entryType) : ledgerStmt).all(),
+    c.env.DB.prepare('SELECT COALESCE(SUM(balance_vnd), 0) AS total FROM wallets').first<{ total: number }>(),
+    c.env.DB.prepare(
+      `SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM wallet_ledger WHERE entry_type IN ('topup', 'topup_promo')`,
+    ).first<{ total: number }>(),
+    c.env.DB.prepare(
+      `SELECT COALESCE(SUM(ABS(amount_vnd)), 0) AS total FROM wallet_ledger WHERE entry_type = 'order_debit'`,
+    ).first<{ total: number }>(),
+  ]);
 
   return c.json({
     entries: rows.results.map((r) => ({
@@ -29,12 +43,17 @@ adminFinanceRoutes.get('/ledger', async (c) => {
       createdBy: r.created_by,
       createdAt: r.created_at,
     })),
+    summary: {
+      totalWalletHeldVnd: Number(walletSum?.total ?? 0),
+      totalTopupsVnd: Number(topupSum?.total ?? 0),
+      totalOrderDebitsVnd: Number(debitSum?.total ?? 0),
+    },
   });
 });
 
 adminFinanceRoutes.get('/users', async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT u.id, u.name, u.username, u.role, COALESCE(w.balance_vnd, 0) AS balance_vnd
+    `SELECT u.id, u.name, u.username, u.role, u.status, COALESCE(w.balance_vnd, 0) AS balance_vnd
      FROM user u
      LEFT JOIN wallets w ON w.user_id = u.id
      ORDER BY u.createdAt DESC
@@ -119,8 +138,42 @@ adminFinanceRoutes.post('/reconcile', async (c) => {
 });
 
 adminFinanceRoutes.get('/audit-logs', async (c) => {
+  const severity = c.req.query('severity')?.trim();
+  const action = c.req.query('action')?.trim();
+  const clauses: string[] = [];
+  const binds: unknown[] = [];
+
+  if (severity === 'info' || severity === 'warn' || severity === 'critical') {
+    binds.push(severity);
+    clauses.push(`a.severity = ?${binds.length}`);
+  }
+  if (action) {
+    binds.push(`%${action.toLowerCase()}%`);
+    clauses.push(`LOWER(a.action) LIKE ?${binds.length}`);
+  }
+
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = await c.env.DB.prepare(
-    'SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 100',
-  ).all();
-  return c.json({ logs: rows.results });
+    `SELECT a.*, u.username AS actor_username
+     FROM audit_logs a
+     LEFT JOIN user u ON u.id = a.actor_id
+     ${where}
+     ORDER BY a.created_at DESC
+     LIMIT 150`,
+  )
+    .bind(...binds)
+    .all();
+
+  return c.json({
+    logs: rows.results.map((r) => ({
+      ...r,
+      actorId: r.actor_id,
+      actorRole: r.actor_role,
+      actorUsername: r.actor_username ?? null,
+      entityType: r.entity_type,
+      entityId: r.entity_id,
+      metadataJson: r.metadata_json,
+      createdAt: r.created_at,
+    })),
+  });
 });

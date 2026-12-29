@@ -2,10 +2,52 @@ import { registerSupplierAdapter } from '../registry.ts';
 import { createRestSupplierAdapter, type RestSupplierSpec } from './factory.ts';
 
 /**
- * Danh sách 18 adapter NCC chuẩn hóa với mã purchaseKey tất định và phân nhóm khả năng chống mua trùng.
+ * Danh sách 21 adapter NCC chuẩn hóa với mã purchaseKey tất định và phân nhóm khả năng chống mua trùng.
  */
 export const BUILTIN_SUPPLIER_SPECS: RestSupplierSpec[] = [
   // Nhóm 1: Có gửi purchaseKey + tra cứu được đơn hàng (key_and_lookup)
+  {
+    adapterKey: 'apisieure68',
+    capabilityGroup: 'key_and_lookup',
+    defaultCurrency: 'VND',
+    authPlacement: 'header',
+    authKeyName: 'X-API-Key',
+    productsPath: '/api/public/v1/products',
+    balancePath: '/api/public/v1/account/balance',
+    orderPath: '/api/public/v1/orders',
+    ordersListPath: '/api/public/v1/orders?page=1&limit=100',
+    orderDetailPath: (orderId) => `/api/public/v1/orders/${encodeURIComponent(orderId)}`,
+    purchaseKeyPlacement: { kind: 'header', name: 'Idempotency-Key' },
+    productIdField: 'productId',
+  },
+  {
+    adapterKey: 'chipitishop',
+    capabilityGroup: 'key_and_lookup',
+    defaultCurrency: 'VND',
+    authPlacement: 'bearer',
+    authKeyName: 'Authorization',
+    productsPath: '/api/v1/products',
+    balancePath: '/api/v1/me',
+    orderPath: '/api/v1/orders',
+    ordersListPath: '/api/v1/orders?limit=100&offset=0',
+    orderDetailPath: (orderId) => `/api/v1/orders/${encodeURIComponent(orderId)}`,
+    purchaseKeyPlacement: { kind: 'body', name: 'requestId' },
+    productIdField: 'productId',
+    quantityField: 'qty',
+  },
+  {
+    adapterKey: 'phuongai',
+    capabilityGroup: 'key_and_lookup',
+    defaultCurrency: 'VND',
+    authPlacement: 'bearer',
+    authKeyName: 'Authorization',
+    productsPath: '/api/telegram-buyer/products',
+    balancePath: '/api/telegram-buyer/balance',
+    orderPath: '/api/telegram-buyer/purchase',
+    ordersListPath: '/api/telegram-buyer/orders?limit=100',
+    orderDetailPath: (orderId) => `/api/telegram-buyer/orders/${encodeURIComponent(orderId)}`,
+    purchaseKeyPlacement: { kind: 'header', name: 'Idempotency-Key' },
+  },
   {
     adapterKey: 'aitools',
     capabilityGroup: 'key_and_lookup',
@@ -157,7 +199,7 @@ export const BUILTIN_SUPPLIER_SPECS: RestSupplierSpec[] = [
     capabilityGroup: 'no_key_with_lookup',
     defaultCurrency: 'USD',
     authPlacement: 'header',
-    authKeyName: 'X-API-Key',
+    authKeyName: 'Api-Key',
     productsPath: '/api/user/products',
     balancePath: '/api/user/me',
     orderPath: '/api/user/buy',
@@ -173,6 +215,10 @@ export const BUILTIN_SUPPLIER_SPECS: RestSupplierSpec[] = [
     defaultCurrency: 'VND',
     authPlacement: 'query',
     authKeyName: 'key',
+    extraHeaders: (apiKey) => ({
+      Authorization: `Bearer ${apiKey}`,
+      'ngrok-skip-browser-warning': 'true',
+    }),
     productsPath: '/api/telegram-buyer/products',
     balancePath: '/api/telegram-buyer/balance',
     orderPath: '/api/telegram-buyer/purchase',
@@ -253,7 +299,7 @@ export const BUILTIN_SUPPLIER_SPECS: RestSupplierSpec[] = [
 ];
 
 /**
- * Nạp toàn bộ 18 adapter nhà cung cấp chuẩn hóa vào registry.
+ * Nạp toàn bộ 21 adapter nhà cung cấp chuẩn hóa vào registry.
  */
 export function registerBuiltinAdapters(): void {
   for (const spec of BUILTIN_SUPPLIER_SPECS) {

@@ -69,7 +69,17 @@ export function createTestContext(): TestContext {
           `INSERT INTO suppliers (
             id, code, name, adapter_key, capability_group, base_url,
             balance_vnd, low_balance_threshold_vnd, retry_on_timeout, is_active, created_at, updated_at
-          ) VALUES (?1, ?2, ?3, ?4, ?5, 'https://supplier.test', 1000000, ?6, 0, 1, ?7, ?7)`,
+          ) VALUES (?1, ?2, ?3, ?4, ?5, 'https://supplier.test', 1000000, ?6, 0, 1, ?7, ?7)
+          ON CONFLICT(code) DO UPDATE SET
+            id = excluded.id,
+            name = excluded.name,
+            adapter_key = excluded.adapter_key,
+            capability_group = excluded.capability_group,
+            base_url = excluded.base_url,
+            balance_vnd = excluded.balance_vnd,
+            low_balance_threshold_vnd = excluded.low_balance_threshold_vnd,
+            is_active = 1,
+            updated_at = excluded.updated_at`,
         )
         .bind(id, code, code.toUpperCase(), adapterKey, capabilityGroup, lowBalanceThresholdVnd, now)
         .run();

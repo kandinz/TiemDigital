@@ -39,10 +39,12 @@ export interface RestSupplierSpec {
   productIdField?: string;
   quantityField?: string;
   emailField?: 'email' | 'inputs_emails' | 'none';
+  extraHeaders?: (apiKey: string) => Record<string, string>;
   extraOrderFields?: Record<string, unknown>;
 }
 
 function asArray(data: Record<string, unknown>, keys: string[]): Array<Record<string, unknown>> {
+  if (Array.isArray(data)) return data as Array<Record<string, unknown>>;
   for (const key of keys) {
     const val = data[key];
     if (Array.isArray(val)) return val as Array<Record<string, unknown>>;
@@ -64,6 +66,9 @@ function buildAuth(spec: RestSupplierSpec, ctx: SupplierAdapterContext, withJson
   } else if (spec.authPlacement === 'header' && ctx.apiKey) {
     headers[spec.authKeyName] = ctx.apiKey;
   }
+  if (spec.extraHeaders && ctx.apiKey) {
+    Object.assign(headers, spec.extraHeaders(ctx.apiKey));
+  }
   return headers;
 }
 
@@ -79,6 +84,7 @@ function withQueryAuth(spec: RestSupplierSpec, ctx: SupplierAdapterContext, path
 function extractUnitPriceAndCurrency(
   item: Record<string, unknown>,
   defaultCurrency: string,
+  rootCurrency?: string,
 ): { originalPrice: number; currency: string } {
   const priceObj = item.price && typeof item.price === 'object' ? (item.price as Record<string, unknown>) : null;
   const rawPrice = Number(
@@ -91,12 +97,14 @@ function extractUnitPriceAndCurrency(
       item.list_price ??
       item.base_price ??
       item.price ??
+      item.priceFrom ??
       0,
   );
   const currency = String(
     priceObj?.currency ??
       item.walletCurrency ??
       item.currency ??
+      rootCurrency ??
       (item.price_vnd !== undefined ? 'VND' : item.price_usd !== undefined ? 'USD' : defaultCurrency),
   ).toUpperCase();
   return { originalPrice: Number.isFinite(rawPrice) ? rawPrice : 0, currency };
@@ -202,12 +210,15 @@ export function createRestSupplierAdapter(spec: RestSupplierSpec): SupplierAdapt
     const headers = buildAuth(spec, ctx);
     const data = await fetchSupplierJson(url, { headers });
     const items = asArray(data, ['products', 'services', 'items', 'data']);
+    const rootCurrency = typeof data.walletCurrency === 'string' && data.walletCurrency.trim()
+      ? data.walletCurrency.trim()
+      : undefined;
 
     const catalog: SupplierCatalogItem[] = [];
     for (const item of items) {
       const id = item.id ?? item.productId ?? item.service_id ?? item._id;
       if (id === undefined || id === null) continue;
-      const { originalPrice, currency } = extractUnitPriceAndCurrency(item, spec.defaultCurrency);
+      const { originalPrice, currency } = extractUnitPriceAndCurrency(item, spec.defaultCurrency, rootCurrency);
       if (originalPrice <= 0) continue;
       const stockCount = extractStock(item);
       const available = stockCount !== null ? stockCount > 0 : item.in_stock !== false;
@@ -279,6 +290,7 @@ export function createRestSupplierAdapter(spec: RestSupplierSpec): SupplierAdapt
         const currency = String(
           nested.walletCurrency ??
             nested.currency ??
+            data.walletCurrency ??
             (nested.balanceVnd !== undefined || nested.balance_vnd !== undefined ? 'VND' : spec.defaultCurrency),
         ).toUpperCase();
         return {

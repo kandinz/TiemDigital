@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Package } from 'lucide-react';
+import { Package, ArrowRight } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { ORDER_STATUS_LABELS, ORDER_STATUS_STYLES, formatDateTime, formatVnd } from '../lib/format.ts';
@@ -15,6 +15,7 @@ interface OrderSummary {
   createdAt: number;
 }
 
+/** Danh sách đơn hàng đã đặt của người dùng hiện tại. */
 export function OrdersPage() {
   const { user } = useAuth();
   const { navigate } = useRouter();
@@ -30,9 +31,9 @@ export function OrdersPage() {
 
   if (!user) {
     return (
-      <div className="card-surface p-8 text-center space-y-3">
-        <p className="text-sm text-[#526075]">Vui lòng đăng nhập để xem đơn hàng.</p>
-        <button type="button" onClick={() => navigate('/auth')} className="btn-primary px-4 py-2 text-sm cursor-pointer">
+      <div className="card-surface mx-auto max-w-md space-y-3 p-8 text-center">
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">Vui lòng đăng nhập để xem đơn hàng.</p>
+        <button type="button" onClick={() => navigate('/auth')} className="btn-primary cursor-pointer px-5 py-2.5 text-sm">
           Đăng nhập
         </button>
       </div>
@@ -41,42 +42,58 @@ export function OrdersPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold text-[#0F172A]">Đơn hàng của bạn</h1>
-        <Link to="/" className="btn-secondary px-3.5 py-2 text-sm">Mua thêm</Link>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl dark:text-zinc-50">
+            Đơn hàng của bạn
+          </h1>
+          <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">
+            Theo dõi trạng thái thanh toán, nhận key/tài khoản và gửi bảo hành từng món.
+          </p>
+        </div>
+        <Link to="/" className="btn-secondary px-4 py-2 text-sm">
+          Mua thêm
+        </Link>
       </div>
 
       <div className="card-surface overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-[#526075]">Đang tải đơn hàng...</div>
+          <div className="p-8 text-center text-sm text-zinc-500 dark:text-zinc-400">Đang tải đơn hàng...</div>
         ) : orders.length === 0 ? (
-          <div className="p-10 text-center space-y-2 text-sm text-[#526075]">
-            <Package className="mx-auto h-7 w-7 text-[#94A3B8]" />
+          <div className="space-y-2 p-12 text-center text-sm text-zinc-500 dark:text-zinc-400">
+            <Package className="mx-auto h-8 w-8 text-zinc-400" />
             <p>Bạn chưa có đơn hàng nào.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-[#F7F8FA] text-xs uppercase text-[#526075]">
+          <div className="scrollbar-thin overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400">
                 <tr>
-                  <th className="px-5 py-3">Mã đơn</th>
-                  <th className="px-5 py-3">Ngày tạo</th>
-                  <th className="px-5 py-3">Thanh toán</th>
-                  <th className="px-5 py-3">Trạng thái</th>
-                  <th className="px-5 py-3 text-right">Tổng tiền</th>
+                  <th className="px-5 py-3 font-medium">Mã đơn</th>
+                  <th className="px-5 py-3 font-medium">Ngày tạo</th>
+                  <th className="px-5 py-3 font-medium">Thanh toán</th>
+                  <th className="px-5 py-3 font-medium">Trạng thái</th>
+                  <th className="px-5 py-3 text-right font-medium">Tổng tiền</th>
                   <th className="px-5 py-3"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EFF2F6]">
+              <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800/80">
                 {orders.map((order) => (
-                  <tr key={order.id} className="hover:bg-[#F7F8FA]/60">
-                    <td className="px-5 py-3 font-mono-num font-semibold text-[#0F172A]">{order.orderCode}</td>
-                    <td className="px-5 py-3 text-xs text-[#526075]">{formatDateTime(order.createdAt)}</td>
-                    <td className="px-5 py-3 text-[#526075]">
-                      {order.paymentMethod === 'wallet' ? 'Ví' : 'QR Nam A Bank'} ·{' '}
+                  <tr
+                    key={order.id}
+                    className="transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.03]"
+                  >
+                    <td className="font-mono-num px-5 py-3.5 font-semibold text-zinc-950 dark:text-zinc-100">
+                      {order.orderCode}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-zinc-500 dark:text-zinc-400">
+                      {formatDateTime(order.createdAt)}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-zinc-600 dark:text-zinc-300">
+                      {order.paymentMethod === 'wallet' ? 'Ví' : 'VietQR'} ·{' '}
                       {order.paymentStatus === 'paid' ? 'Đã trả' : 'Chưa trả'}
                     </td>
-                    <td className="px-5 py-3">
+                    <td className="px-5 py-3.5">
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
                           ORDER_STATUS_STYLES[order.status] ?? ''
@@ -85,12 +102,16 @@ export function OrdersPage() {
                         {ORDER_STATUS_LABELS[order.status] ?? order.status}
                       </span>
                     </td>
-                    <td className="px-5 py-3 text-right font-mono-num font-semibold text-[#0F172A]">
+                    <td className="font-mono-num px-5 py-3.5 text-right font-semibold text-zinc-950 dark:text-zinc-100">
                       {formatVnd(order.totalVnd)}
                     </td>
-                    <td className="px-5 py-3 text-right">
-                      <Link to={`/orders/${order.id}`} className="text-sm font-semibold text-[#0B6E4F] hover:underline">
+                    <td className="px-5 py-3.5 text-right">
+                      <Link
+                        to={`/orders/${order.id}`}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-600 hover:underline dark:text-cyan-400"
+                      >
                         Chi tiết
+                        <ArrowRight className="h-3.5 w-3.5" />
                       </Link>
                     </td>
                   </tr>

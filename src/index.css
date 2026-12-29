@@ -1,80 +1,208 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
 :root {
-  --surface-canvas: #f7f8fa;
+  color-scheme: light;
+  --surface-canvas: #f8fafc;
   --surface-card: #ffffff;
-  --surface-subtle: #eff2f6;
-  --ink-primary: #0f172a;
-  --ink-muted: #526075;
-  --border-hairline: #e4e8ef;
-  --brand-primary: #0b6e4f;
-  --brand-primary-hover: #08563e;
-  --brand-soft: #eaf5f1;
-  --accent-amber: #c26d0e;
-  --accent-amber-soft: #fef4e6;
-  --accent-danger: #c81e1e;
-  --accent-danger-soft: #fdeeee;
+  --surface-subtle: #f4f4f5;
+  --surface-elevated: #ffffff;
+  --ink-primary: #09090b;
+  --ink-secondary: #3f3f46;
+  --ink-muted: #52525b;
+  --border-hairline: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --brand-accent: #0891b2;
+  --brand-accent-hover: #0e7490;
+  --brand-soft: rgba(8, 145, 178, 0.1);
+}
+
+.dark {
+  color-scheme: dark;
+  --surface-canvas: #09090b;
+  --surface-card: rgba(24, 24, 27, 0.92);
+  --surface-subtle: #27272a;
+  --surface-elevated: #18181b;
+  --ink-primary: #f4f4f5;
+  --ink-secondary: #d4d4d8;
+  --ink-muted: #a1a1aa;
+  --border-hairline: rgba(63, 63, 70, 0.72);
+  --border-strong: #52525b;
+  --brand-accent: #06b6d4;
+  --brand-accent-hover: #22d3ee;
+  --brand-soft: rgba(34, 211, 238, 0.12);
 }
 
 @layer base {
-  html,
-  body {
-    font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  html {
     background-color: var(--surface-canvas);
     color: var(--ink-primary);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    min-height: 100dvh;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
 
   .font-mono-num {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Chặn Safari iOS tự phóng to khi bấm ô nhập dưới 16px. */
+@media (max-width: 767px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  textarea,
+  select {
+    font-size: 16px;
   }
 }
 
 .card-surface {
   background: var(--surface-card);
   border: 1px solid var(--border-hairline);
-  border-radius: 12px;
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
+}
+
+.dark .card-surface {
+  box-shadow: none;
 }
 
 .btn-primary {
-  background: var(--brand-primary);
+  background: var(--brand-accent);
   color: #ffffff;
-  border-radius: 8px;
+  border-radius: 10px;
   font-weight: 600;
-  transition: background-color 140ms ease;
+  transition: background-color 140ms ease, opacity 140ms ease, transform 100ms ease;
 }
+
+.dark .btn-primary {
+  color: #09090b;
+}
+
 .btn-primary:hover:not(:disabled) {
-  background: var(--brand-primary-hover);
+  background: var(--brand-accent-hover);
 }
+
 .btn-primary:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 .btn-secondary {
-  background: #ffffff;
+  background: var(--surface-elevated);
   color: var(--ink-primary);
   border: 1px solid var(--border-hairline);
-  border-radius: 8px;
+  border-radius: 10px;
   font-weight: 500;
-  transition: background-color 140ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
 }
+
 .btn-secondary:hover:not(:disabled) {
   background: var(--surface-subtle);
+  border-color: var(--border-strong);
+}
+
+.btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border-radius: 10px;
+  font-weight: 600;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.btn-danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .input-field {
   width: 100%;
-  background: #ffffff;
-  border: 1px solid #d5dce6;
-  border-radius: 8px;
-  padding: 0.56rem 0.75rem;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  padding: 0.55rem 0.78rem;
   font-size: 0.875rem;
   color: var(--ink-primary);
   outline: none;
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
+
+.input-field::placeholder {
+  color: #71717a;
+}
+
 .input-field:focus {
-  border-color: var(--brand-primary);
-  box-shadow: 0 0 0 3px rgba(11, 110, 79, 0.12);
+  border-color: var(--brand-accent);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+.dark .input-field {
+  background: #18181b;
+  border-color: #3f3f46;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(113, 113, 122, 0.35) transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background-color: rgba(113, 113, 122, 0.35);
+  border-radius: 9999px;
+}
+
+.hero-glow {
+  background-image:
+    radial-gradient(600px circle at 10% 10%, rgba(6, 182, 212, 0.12), transparent 60%),
+    radial-gradient(500px circle at 92% 0%, rgba(139, 92, 246, 0.11), transparent 58%);
+}
+
+.dark .hero-glow {
+  background-image:
+    radial-gradient(640px circle at 8% 8%, rgba(34, 211, 238, 0.14), transparent 62%),
+    radial-gradient(540px circle at 92% 4%, rgba(167, 139, 250, 0.12), transparent 60%);
 }

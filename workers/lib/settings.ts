@@ -19,3 +19,27 @@ export async function getSetting<T>(
     return fallback;
   }
 }
+
+/**
+ * Lưu cấu hình JSON không mã hóa vào bảng system_settings (thêm mới hoặc cập nhật).
+ */
+export async function setSetting(
+  db: D1Database,
+  key: string,
+  value: unknown,
+  updatedBy: string | null = null,
+  nowMs: number = Date.now(),
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO system_settings (key, value_json, is_encrypted, updated_by, updated_at)
+       VALUES (?1, ?2, 0, ?3, ?4)
+       ON CONFLICT(key) DO UPDATE SET
+         value_json = excluded.value_json,
+         is_encrypted = 0,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(key, JSON.stringify(value), updatedBy, nowMs)
+    .run();
+}

@@ -49,7 +49,10 @@ adminProductRoutes.get('/', async (c) => {
       id: cat.id,
       slug: cat.slug,
       name: cat.name,
+      description: cat.description ?? '',
       defaultMarginPct: cat.default_margin_pct,
+      sortOrder: Number(cat.sort_order ?? 0),
+      isActive: cat.is_active === 1,
     })),
     products: productsRes.results.map((p) => ({
       id: p.id,
@@ -258,6 +261,8 @@ const categorySchema = z.object({
   name: z.string().min(2).max(120),
   description: z.string().max(400).default(''),
   defaultMarginPct: z.number().min(0).max(500).nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1000).default(99),
+  isActive: z.boolean().default(true),
 });
 
 adminProductRoutes.post('/categories', async (c) => {
@@ -270,11 +275,55 @@ adminProductRoutes.post('/categories', async (c) => {
   const nowMs = Date.now();
   await c.env.DB.prepare(
     `INSERT INTO categories (id, slug, name, description, default_margin_pct, sort_order, is_active, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, 99, 1, ?6, ?6)`,
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`,
   )
-    .bind(id, parsed.data.slug.trim(), parsed.data.name.trim(), parsed.data.description, parsed.data.defaultMarginPct ?? null, nowMs)
+    .bind(
+      id,
+      parsed.data.slug.trim(),
+      parsed.data.name.trim(),
+      parsed.data.description,
+      parsed.data.defaultMarginPct ?? null,
+      parsed.data.sortOrder,
+      parsed.data.isActive ? 1 : 0,
+      nowMs,
+    )
     .run();
   return c.json({ ok: true, id }, 201);
+});
+
+adminProductRoutes.put('/categories/:id', async (c) => {
+  const id = c.req.param('id');
+  const raw = await c.req.json();
+  const parsed = categorySchema.partial().safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid category update', issues: parsed.error.issues }, 400);
+  }
+  const d = parsed.data;
+  const nowMs = Date.now();
+  await c.env.DB.prepare(
+    `UPDATE categories
+     SET slug = COALESCE(?1, slug),
+         name = COALESCE(?2, name),
+         description = COALESCE(?3, description),
+         default_margin_pct = CASE WHEN ?4 = 1 THEN ?5 ELSE default_margin_pct END,
+         sort_order = COALESCE(?6, sort_order),
+         is_active = COALESCE(?7, is_active),
+         updated_at = ?8
+     WHERE id = ?9`,
+  )
+    .bind(
+      d.slug?.trim() ?? null,
+      d.name?.trim() ?? null,
+      d.description ?? null,
+      d.defaultMarginPct !== undefined ? 1 : 0,
+      d.defaultMarginPct ?? null,
+      d.sortOrder ?? null,
+      d.isActive === undefined ? null : d.isActive ? 1 : 0,
+      nowMs,
+      id,
+    )
+    .run();
+  return c.json({ ok: true });
 });
 
 const approvePriceSchema = z.object({

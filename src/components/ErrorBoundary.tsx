@@ -5,6 +5,7 @@ interface ErrorBoundaryState {
   message: string;
 }
 
+/** Bắt lỗi hiển thị React toàn cục và hiển thị màn hình khôi phục theo theme hiện tại. */
 export class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   ErrorBoundaryState
@@ -27,14 +28,16 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[#F7F8FA] p-6">
-          <div className="card-surface max-w-md w-full p-6 text-center space-y-3">
-            <h1 className="text-lg font-bold text-[#0F172A]">Không thể hiển thị trang</h1>
-            <p className="text-sm text-[#526075]">{this.state.message}</p>
+        <div className="flex min-h-dvh items-center justify-center bg-slate-50 p-6 dark:bg-zinc-950">
+          <div className="card-surface w-full max-w-md space-y-3 p-6 text-center">
+            <h1 className="text-lg font-bold text-zinc-950 dark:text-zinc-100">
+              Không thể hiển thị trang
+            </h1>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">{this.state.message}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="btn-primary px-4 py-2 text-sm cursor-pointer"
+              className="btn-primary cursor-pointer px-4 py-2 text-sm"
             >
               Tải lại trang
             </button>

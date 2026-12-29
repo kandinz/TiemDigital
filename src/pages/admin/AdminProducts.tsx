@@ -1,11 +1,46 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Box,
+  CheckCircle2,
+  FolderPlus,
+  Link2,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import { Modal } from '../../components/Modal.tsx';
 import { apiRequest } from '../../lib/api.ts';
-import { SALE_STATUS_LABELS, formatVnd } from '../../lib/format.ts';
+import {
+  FULFILLMENT_LABELS,
+  SALE_STATUS_LABELS,
+  SALE_STATUS_STYLES,
+  formatVnd,
+  slugifyVietnamese,
+} from '../../lib/format.ts';
+import { showError, showToast } from '../../lib/toast.ts';
+import { useAdminContext } from './AdminLayout.tsx';
+import {
+  DataTable,
+  EmptyState,
+  ListSearchInput,
+  LoadError,
+  Loading,
+  PageHeader,
+  ROW_BUTTON_CLASS,
+  StatCard,
+  useTableSort,
+} from './adminParts.tsx';
 
 interface AdminCategory {
   id: string;
   name: string;
   slug: string;
+  description?: string;
+  defaultMarginPct: number | null;
+  sortOrder?: number;
+  isActive?: boolean;
 }
 
 interface AdminOffer {
@@ -50,6 +85,17 @@ interface SupplierLite {
   id: string;
   code: string;
   name: string;
+  hasApiKey: boolean;
+}
+
+interface SupplierCatalogItem {
+  externalProductId: string;
+  name: string;
+  costVnd: number;
+  originalPrice: number;
+  currency: string;
+  stockCount: number | null;
+  available: boolean;
 }
 
 const EMPTY_FORM = {
@@ -73,44 +119,98 @@ const EMPTY_FORM = {
   lowStockThreshold: '5',
 };
 
+/** Trang quản lý sản phẩm, danh mục và gắn nhiều nguồn NCC với chọn trực tiếp từ catalog NCC. */
 export function AdminProducts() {
+  const { refreshBadges } = useAdminContext();
   const [categories, setCategories] = useState<AdminCategory[]>([]);
   const [products, setProducts] = useState<AdminProduct[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierLite[]>([]);
-  const [showForm, setShowForm] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+
+  const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
-  const [offerProduct, setOfferProduct] = useState<AdminProduct | null>(null);
-  const [newOffer, setNewOffer] = useState({ supplierId: '', externalProductId: '', priority: '1', costVnd: '0' });
-  const [showCatForm, setShowCatForm] = useState(false);
+
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [catForm, setCatForm] = useState({ name: '', slug: '', description: '', defaultMarginPct: '15' });
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+
+  const [offerProduct, setOfferProduct] = useState<AdminProduct | null>(null);
+  const [newOffer, setNewOffer] = useState({
+    supplierId: '',
+    externalProductId: '',
+    priority: '1',
+    costVnd: '0',
+  });
+  const [supCatalog, setSupCatalog] = useState<SupplierCatalogItem[]>([]);
+  const [supCatalogSearch, setSupCatalogSearch] = useState('');
+  const [supCatalogLoading, setSupCatalogLoading] = useState(false);
 
   const load = useCallback(async () => {
-    const [pRes, sRes] = await Promise.all([
-      apiRequest<{ categories: AdminCategory[]; products: AdminProduct[] }>('/api/admin/products'),
-      apiRequest<{ suppliers: SupplierLite[] }>('/api/admin/suppliers'),
-    ]);
-    setCategories(pRes.categories);
-    setProducts(pRes.products);
-    setSuppliers(sRes.suppliers);
-    if (pRes.categories[0] && !form.categoryId) {
-      setForm((prev) => ({ ...prev, categoryId: pRes.categories[0].id }));
+    setError(null);
+    try {
+      const [pRes, sRes] = await Promise.all([
+        apiRequest<{ categories: AdminCategory[]; products: AdminProduct[] }>('/api/admin/products'),
+        apiRequest<{ suppliers: SupplierLite[] }>('/api/admin/suppliers'),
+      ]);
+      setCategories(pRes.categories);
+      setProducts(pRes.products);
+      setSuppliers(sRes.suppliers);
+      setOfferProduct((prev) =>
+        prev ? (pRes.products.find((item) => item.id === prev.id) ?? null) : null,
+      );
+      setNewOffer((prev) =>
+        prev.supplierId || !sRes.suppliers[0] ? prev : { ...prev, supplierId: sRes.suppliers[0].id },
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không tải được sản phẩm');
+    } finally {
+      setLoading(false);
     }
-    if (sRes.suppliers[0] && !newOffer.supplierId) {
-      setNewOffer((prev) => ({ ...prev, supplierId: sRes.suppliers[0].id }));
-    }
-    if (offerProduct) {
-      const fresh = pRes.products.find((item) => item.id === offerProduct.id) ?? null;
-      setOfferProduct(fresh);
-    }
-  }, [form.categoryId, newOffer.supplierId, offerProduct]);
+  }, []);
 
   useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return products.filter((p) => {
+      if (catFilter && p.categoryId !== catFilter) return false;
+      if (statusFilter && p.saleStatus !== statusFilter) return false;
+      if (q && !`${p.name} ${p.slug} ${p.categoryName}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [products, search, catFilter, statusFilter]);
+
+  const sorted = useTableSort(filtered, [
+    (p) => p.name,
+    (p) => p.costVnd,
+    (p) => p.priceVnd,
+    (p) => p.priceVnd - p.costVnd,
+    (p) => p.stockAvailable,
+    (p) => p.saleStatus,
+    null,
+  ]);
+
+  const summary = useMemo(() => {
+    const active = products.filter((p) => p.saleStatus === 'active').length;
+    const paused = products.filter(
+      (p) => p.saleStatus === 'paused_price_anomaly' || p.saleStatus === 'paused_loss_risk',
+    ).length;
+    const withOffers = products.filter((p) => p.offers.length > 0).length;
+    return { total: products.length, active, paused, withOffers };
+  }, [products]);
+
+  const openCreate = () => {
+    setEditingId(null);
+    setForm({ ...EMPTY_FORM, categoryId: categories[0]?.id ?? '' });
+    setFormOpen(true);
+  };
 
   const openEdit = (p: AdminProduct) => {
     setEditingId(p.id);
@@ -134,13 +234,11 @@ export function AdminProducts() {
       customerInputPlaceholder: p.customerInputPlaceholder,
       lowStockThreshold: String(p.lowStockThreshold),
     });
-    setShowForm(true);
+    setFormOpen(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setFeedback(null);
     const body = {
       ...form,
       marginPct: form.pricingMode === 'auto_margin' ? Number(form.marginPct) : null,
@@ -151,239 +249,731 @@ export function AdminProducts() {
     };
     try {
       if (editingId) {
-        await apiRequest(`/api/admin/products/${editingId}`, { method: 'PUT', body: JSON.stringify(body) });
-        setFeedback('Đã cập nhật sản phẩm.');
+        await apiRequest(`/api/admin/products/${editingId}`, {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        });
+        showToast('Đã cập nhật sản phẩm.');
       } else {
         await apiRequest('/api/admin/products', { method: 'POST', body: JSON.stringify(body) });
-        setFeedback('Đã tạo sản phẩm mới.');
+        showToast('Đã tạo sản phẩm mới.');
       }
-      setShowForm(false);
-      setEditingId(null);
+      setFormOpen(false);
       await load();
+      await refreshBadges();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Lưu sản phẩm thất bại');
+      showError(err);
     }
   };
 
   const handleApprovePrice = async (p: AdminProduct) => {
-    setError(null);
-    await apiRequest(`/api/admin/products/${p.id}/approve-price`, {
-      method: 'POST',
-      body: JSON.stringify({ costVnd: p.pendingCostVnd ?? p.costVnd, priceVnd: p.priceVnd }),
-    });
-    setFeedback(`Đã duyệt lại giá và mở bán ${p.name}.`);
-    await load();
+    try {
+      await apiRequest(`/api/admin/products/${p.id}/approve-price`, {
+        method: 'POST',
+        body: JSON.stringify({ costVnd: p.pendingCostVnd ?? p.costVnd, priceVnd: p.priceVnd }),
+      });
+      showToast(`Đã duyệt lại giá và mở bán ${p.name}.`);
+      await load();
+      await refreshBadges();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleSaveCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        name: catForm.name.trim(),
+        slug: catForm.slug.trim(),
+        description: catForm.description.trim(),
+        defaultMarginPct: Number(catForm.defaultMarginPct) || 0,
+      };
+      if (editingCatId) {
+        await apiRequest(`/api/admin/products/categories/${editingCatId}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        showToast('Đã cập nhật danh mục.');
+      } else {
+        await apiRequest('/api/admin/products/categories', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        showToast('Đã tạo danh mục mới.');
+      }
+      setEditingCatId(null);
+      setCatForm({ name: '', slug: '', description: '', defaultMarginPct: '15' });
+      await load();
+    } catch (err) {
+      showError(err);
+    }
   };
 
   const handleAddOffer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!offerProduct) return;
-    await apiRequest(`/api/admin/products/${offerProduct.id}/offers`, {
-      method: 'POST',
-      body: JSON.stringify({
-        supplierId: newOffer.supplierId,
-        externalProductId: newOffer.externalProductId.trim(),
-        priority: Number(newOffer.priority),
-        costVnd: Number(newOffer.costVnd),
-        isActive: true,
-      }),
-    });
-    setNewOffer((prev) => ({ ...prev, externalProductId: '' }));
-    await load();
+    try {
+      await apiRequest(`/api/admin/products/${offerProduct.id}/offers`, {
+        method: 'POST',
+        body: JSON.stringify({
+          supplierId: newOffer.supplierId,
+          externalProductId: newOffer.externalProductId.trim(),
+          priority: Number(newOffer.priority),
+          costVnd: Number(newOffer.costVnd),
+          isActive: true,
+        }),
+      });
+      showToast('Đã gắn nguồn NCC.');
+      setNewOffer((prev) => ({ ...prev, externalProductId: '' }));
+      await load();
+    } catch (err) {
+      showError(err);
+    }
   };
 
   const handleDeleteOffer = async (productId: string, offerId: string) => {
-    await apiRequest(`/api/admin/products/${productId}/offers/${offerId}`, { method: 'DELETE' });
-    await load();
+    try {
+      await apiRequest(`/api/admin/products/${productId}/offers/${offerId}`, { method: 'DELETE' });
+      showToast('Đã gỡ nguồn NCC.');
+      await load();
+    } catch (err) {
+      showError(err);
+    }
   };
 
-  const handleCreateCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await apiRequest('/api/admin/products/categories', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: catForm.name,
-        slug: catForm.slug,
-        description: catForm.description,
-        defaultMarginPct: Number(catForm.defaultMarginPct),
-      }),
-    });
-    setShowCatForm(false);
-    setCatForm({ name: '', slug: '', description: '', defaultMarginPct: '15' });
-    setFeedback('Đã thêm danh mục mới.');
-    await load();
+  const handleFetchSupCatalog = async () => {
+    if (!newOffer.supplierId) return;
+    setSupCatalogLoading(true);
+    try {
+      const res = await apiRequest<{ items: SupplierCatalogItem[] }>(
+        `/api/admin/suppliers/${newOffer.supplierId}/catalog`,
+      );
+      setSupCatalog(res.items);
+      showToast(`Đã tải ${res.items.length} sản phẩm từ NCC.`, 'info');
+    } catch (err) {
+      showError(err);
+    } finally {
+      setSupCatalogLoading(false);
+    }
   };
+
+  const previewCost = Number(form.costVnd) || 0;
+  const previewPrice = Number(form.priceVnd) || 0;
+  const previewProfit = previewPrice - previewCost;
+  const previewMargin = previewCost > 0 ? Math.round((previewProfit / previewCost) * 100) : 0;
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-bold text-[#0F172A]">Quản lý sản phẩm &amp; nguồn NCC</h1>
-        <div className="flex gap-2">
-          <button type="button" onClick={() => setShowCatForm((v) => !v)} className="btn-secondary px-3 py-2 text-sm cursor-pointer">
-            + Danh mục
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingId(null);
-              setForm({ ...EMPTY_FORM, categoryId: categories[0]?.id ?? '' });
-              setShowForm((v) => !v);
-            }}
-            className="btn-primary px-4 py-2 text-sm cursor-pointer"
-          >
-            {showForm ? 'Đóng' : 'Thêm sản phẩm'}
-          </button>
-        </div>
+    <>
+      <PageHeader
+        title="Sản phẩm & nguồn NCC"
+        description="Quản lý danh mục, giá bán, chính sách bảo hành và liên kết nhiều nhà cung cấp theo độ ưu tiên."
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setEditingCatId(null);
+            setCatForm({ name: '', slug: '', description: '', defaultMarginPct: '15' });
+            setCatModalOpen(true);
+          }}
+          className={ROW_BUTTON_CLASS}
+        >
+          <FolderPlus className="h-3.5 w-3.5" /> Danh mục ({categories.length})
+        </button>
+        <button
+          type="button"
+          onClick={openCreate}
+          className="btn-primary inline-flex cursor-pointer items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm"
+        >
+          <Plus className="h-4 w-4" /> Thêm sản phẩm
+        </button>
+      </PageHeader>
+
+      <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Tổng sản phẩm" value={String(summary.total)} icon={Box} tone="active" />
+        <StatCard label="Đang bán" value={String(summary.active)} icon={CheckCircle2} tone="good" />
+        <StatCard
+          label="Tạm dừng giá"
+          value={String(summary.paused)}
+          icon={AlertTriangle}
+          tone={summary.paused > 0 ? 'warning' : 'good'}
+        />
+        <StatCard label="Đã gắn NCC" value={String(summary.withOffers)} icon={Link2} tone="active" />
       </div>
 
-      {feedback && <div className="rounded-lg border border-[#B6DFD1] bg-[#EAF5F1] px-4 py-2 text-sm text-[#0B6E4F]">{feedback}</div>}
-      {error && <div className="rounded-lg border border-[#F7C3C3] bg-[#FDEEEE] px-4 py-2 text-sm text-[#9B1C1C]">{error}</div>}
+      <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+        <ListSearchInput value={search} onChange={setSearch} placeholder="Tìm tên, slug..." />
+        <select
+          value={catFilter}
+          onChange={(e) => setCatFilter(e.target.value)}
+          className="input-field w-full sm:w-52"
+        >
+          <option value="">Tất cả danh mục</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="input-field w-full sm:w-48"
+        >
+          <option value="">Mọi trạng thái</option>
+          <option value="active">Đang bán</option>
+          <option value="paused_price_anomaly">Biến động giá &gt;30%</option>
+          <option value="paused_loss_risk">Nguy cơ bán lỗ</option>
+          <option value="out_of_stock">Hết hàng</option>
+          <option value="archived">Đã ẩn</option>
+        </select>
+      </div>
 
-      {showCatForm && (
-        <form onSubmit={handleCreateCategory} className="card-surface p-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
-          <input required value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} placeholder="Tên danh mục" className="input-field" />
-          <input required value={catForm.slug} onChange={(e) => setCatForm({ ...catForm, slug: e.target.value })} placeholder="slug-danh-muc" className="input-field" />
-          <input type="number" value={catForm.defaultMarginPct} onChange={(e) => setCatForm({ ...catForm, defaultMarginPct: e.target.value })} placeholder="% lãi mặc định" className="input-field font-mono-num" />
-          <button type="submit" className="btn-primary px-4 py-2 text-sm cursor-pointer">Lưu danh mục</button>
-        </form>
+      {error && <LoadError message={error} onRetry={() => void load()} />}
+      {loading && <Loading />}
+      {!loading && !error && filtered.length === 0 && (
+        <EmptyState message="Không có sản phẩm nào khớp bộ lọc." />
       )}
 
-      {showForm && (
-        <form onSubmit={handleSave} className="card-surface p-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <h2 className="sm:col-span-2 text-sm font-bold text-[#0F172A]">
-            {editingId ? 'Chỉnh sửa sản phẩm' : 'Tạo sản phẩm mới'}
-          </h2>
-          <select value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })} className="input-field">
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-          <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Tên sản phẩm" className="input-field" />
-          <input required value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} placeholder="slug-san-pham" className="input-field" />
-          <input value={form.shortDescription} onChange={(e) => setForm({ ...form, shortDescription: e.target.value })} placeholder="Mô tả ngắn" className="input-field" />
-          <textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Mô tả chi tiết" className="input-field sm:col-span-2" />
-          <select value={form.fulfillmentMode} onChange={(e) => setForm({ ...form, fulfillmentMode: e.target.value })} className="input-field">
-            <option value="stock">Kho riêng</option>
-            <option value="supplier">Tự động NCC</option>
-            <option value="stock_then_supplier">Kho riêng trước, sau đó NCC</option>
-            <option value="manual">Giao tay</option>
-          </select>
-          <select value={form.pricingMode} onChange={(e) => setForm({ ...form, pricingMode: e.target.value })} className="input-field">
-            <option value="fixed">Giá cố định</option>
-            <option value="auto_margin">Tự động theo % lãi</option>
-          </select>
-          <input type="number" min={0} value={form.costVnd} onChange={(e) => setForm({ ...form, costVnd: e.target.value })} placeholder="Giá vốn (VNĐ)" className="input-field font-mono-num" />
-          <input type="number" min={0} max={100000000} value={form.priceVnd} onChange={(e) => setForm({ ...form, priceVnd: e.target.value })} placeholder="Giá bán (VNĐ)" className="input-field font-mono-num" />
-          {form.pricingMode === 'auto_margin' && (
-            <input type="number" min={0} max={500} value={form.marginPct} onChange={(e) => setForm({ ...form, marginPct: e.target.value })} placeholder="% lợi nhuận" className="input-field font-mono-num" />
-          )}
-          <select value={form.saleStatus} onChange={(e) => setForm({ ...form, saleStatus: e.target.value })} className="input-field">
-            <option value="active">Đang bán</option>
-            <option value="out_of_stock">Hết hàng</option>
-            <option value="archived">Ẩn</option>
-          </select>
-          <select value={form.warrantyType} onChange={(e) => setForm({ ...form, warrantyType: e.target.value })} className="input-field">
-            <option value="none">Không bảo hành</option>
-            <option value="days">Theo ngày</option>
-            <option value="months">Theo tháng</option>
-            <option value="lifetime">Trọn đời</option>
-          </select>
-          <input type="number" min={0} value={form.warrantyDuration} onChange={(e) => setForm({ ...form, warrantyDuration: e.target.value })} placeholder="Số ngày/tháng BH" className="input-field font-mono-num" />
-          <textarea rows={2} value={form.warrantyTerms} onChange={(e) => setForm({ ...form, warrantyTerms: e.target.value })} placeholder="Điều kiện bảo hành (sẽ chụp vào đơn khi khách mua)" className="input-field sm:col-span-2" />
-          <label className="flex items-center gap-2 text-sm text-[#334155]">
-            <input type="checkbox" checked={form.customerInputRequired} onChange={(e) => setForm({ ...form, customerInputRequired: e.target.checked })} />
-            Cần khách nhập email/tài khoản riêng
-          </label>
-          {form.customerInputRequired && (
-            <input value={form.customerInputLabel} onChange={(e) => setForm({ ...form, customerInputLabel: e.target.value })} placeholder="Nhãn ô nhập (VD: Email Canva)" className="input-field" />
-          )}
-          <div className="sm:col-span-2 flex justify-end gap-2">
-            <button type="button" onClick={() => setShowForm(false)} className="btn-secondary px-4 py-2 text-sm cursor-pointer">Hủy</button>
-            <button type="submit" className="btn-primary px-5 py-2 text-sm cursor-pointer">Lưu sản phẩm</button>
-          </div>
-        </form>
-      )}
-
-      <div className="card-surface overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-[#F7F8FA] text-xs uppercase text-[#526075]">
-            <tr>
-              <th className="px-4 py-3">Sản phẩm</th>
-              <th className="px-4 py-3 text-right">Giá vốn</th>
-              <th className="px-4 py-3 text-right">Giá bán</th>
-              <th className="px-4 py-3">Trạng thái</th>
-              <th className="px-4 py-3 text-right">Thao tác</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#EFF2F6]">
-            {products.map((p) => (
+      {!loading && !error && filtered.length > 0 && (
+        <DataTable
+          className="mt-4"
+          minWidth={860}
+          sort={sorted.sort}
+          onSort={sorted.toggle}
+          columns={[
+            { label: 'Sản phẩm' },
+            { label: 'Giá vốn', numeric: true },
+            { label: 'Giá bán', numeric: true },
+            { label: 'Lãi dự kiến', numeric: true },
+            { label: 'Kho', numeric: true },
+            { label: 'Trạng thái' },
+            { label: 'Thao tác', hidden: true, sortable: false },
+          ]}
+        >
+          {sorted.rows.map((p) => {
+            const profit = p.priceVnd - p.costVnd;
+            return (
               <tr key={p.id}>
-                <td className="px-4 py-3">
-                  <div className="font-semibold text-[#0F172A]">{p.name}</div>
-                  <div className="text-xs text-[#526075]">{p.categoryName} · {p.fulfillmentMode} · {p.offers.length} nguồn NCC · Kho: {p.stockAvailable}</div>
+                <td className="py-3.5 pr-4">
+                  <div className="font-semibold text-zinc-950 dark:text-zinc-100">{p.name}</div>
+                  <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                    {p.categoryName} · {FULFILLMENT_LABELS[p.fulfillmentMode] ?? p.fulfillmentMode} ·{' '}
+                    {p.offers.length} NCC
+                  </div>
                   {p.pauseReason && (
-                    <div className="mt-1 text-xs text-[#9A5104]">
+                    <div className="mt-1 text-xs text-amber-700 dark:text-amber-300">
                       {p.pauseReason}
                       {p.pendingCostVnd !== null && ` (giá vốn mới: ${formatVnd(p.pendingCostVnd)})`}
                     </div>
                   )}
                 </td>
-                <td className="px-4 py-3 text-right font-mono-num text-[#526075]">{formatVnd(p.costVnd)}</td>
-                <td className="px-4 py-3 text-right font-mono-num font-semibold text-[#0F172A]">{formatVnd(p.priceVnd)}</td>
-                <td className="px-4 py-3 text-xs">{SALE_STATUS_LABELS[p.saleStatus] ?? p.saleStatus}</td>
-                <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
-                  {(p.saleStatus === 'paused_price_anomaly' || p.saleStatus === 'paused_loss_risk') && (
-                    <button type="button" onClick={() => void handleApprovePrice(p)} className="text-xs font-semibold text-[#0B6E4F] hover:underline cursor-pointer">
-                      Duyệt giá
+                <td className="font-mono-num py-3.5 pr-4 text-right text-xs text-zinc-500 dark:text-zinc-400">
+                  {formatVnd(p.costVnd)}
+                </td>
+                <td className="font-mono-num py-3.5 pr-4 text-right text-xs font-semibold">
+                  {formatVnd(p.priceVnd)}
+                </td>
+                <td
+                  className={`font-mono-num py-3.5 pr-4 text-right text-xs font-semibold ${
+                    profit >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-600 dark:text-red-400'
+                  }`}
+                >
+                  {formatVnd(profit)}
+                </td>
+                <td className="font-mono-num py-3.5 pr-4 text-right text-xs">{p.stockAvailable}</td>
+                <td className="py-3.5 pr-4">
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                      SALE_STATUS_STYLES[p.saleStatus] ?? ''
+                    }`}
+                  >
+                    {SALE_STATUS_LABELS[p.saleStatus] ?? p.saleStatus}
+                  </span>
+                </td>
+                <td className="whitespace-nowrap py-3.5 text-right">
+                  <div className="inline-flex items-center gap-1.5">
+                    {(p.saleStatus === 'paused_price_anomaly' || p.saleStatus === 'paused_loss_risk') && (
+                      <button
+                        type="button"
+                        onClick={() => void handleApprovePrice(p)}
+                        className={ROW_BUTTON_CLASS}
+                      >
+                        Duyệt giá
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOfferProduct(p);
+                        setSupCatalog([]);
+                      }}
+                      className={ROW_BUTTON_CLASS}
+                    >
+                      <Link2 className="h-3.5 w-3.5" /> NCC ({p.offers.length})
                     </button>
-                  )}
-                  <button type="button" onClick={() => setOfferProduct(p)} className="text-xs font-semibold text-[#334155] hover:underline cursor-pointer">
-                    NCC ({p.offers.length})
-                  </button>
-                  <button type="button" onClick={() => openEdit(p)} className="text-xs font-semibold text-[#0B6E4F] hover:underline cursor-pointer">
-                    Sửa
-                  </button>
+                    <button type="button" onClick={() => openEdit(p)} className={ROW_BUTTON_CLASS}>
+                      <Pencil className="h-3.5 w-3.5" /> Sửa
+                    </button>
+                  </div>
                 </td>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            );
+          })}
+        </DataTable>
+      )}
 
-      {offerProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/40 p-4">
-          <div className="card-surface w-full max-w-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#0F172A]">Nguồn NCC: {offerProduct.name}</h3>
-              <button type="button" onClick={() => setOfferProduct(null)} className="btn-secondary px-3 py-1 text-xs cursor-pointer">Đóng</button>
+      {formOpen && (
+        <Modal
+          title={editingId ? 'Chỉnh sửa sản phẩm' : 'Tạo sản phẩm mới'}
+          onClose={() => setFormOpen(false)}
+          size="lg"
+        >
+          <form onSubmit={handleSave} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Danh mục</label>
+              <select
+                value={form.categoryId}
+                onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+                className="input-field"
+              >
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Tên sản phẩm</label>
+              <input
+                required
+                value={form.name}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    name: e.target.value,
+                    slug: editingId ? prev.slug : slugifyVietnamese(e.target.value),
+                  }))
+                }
+                placeholder="VD: ChatGPT Plus 1 tháng"
+                className="input-field"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Slug URL</label>
+              <input
+                required
+                value={form.slug}
+                onChange={(e) => setForm({ ...form, slug: e.target.value })}
+                placeholder="chatgpt-plus-1-thang"
+                className="input-field font-mono-num"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Mô tả ngắn</label>
+              <input
+                value={form.shortDescription}
+                onChange={(e) => setForm({ ...form, shortDescription: e.target.value })}
+                placeholder="Hiển thị trên thẻ sản phẩm"
+                className="input-field"
+              />
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <label className="text-xs font-medium text-zinc-500">Mô tả chi tiết</label>
+              <textarea
+                rows={3}
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="input-field"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Cách giao hàng</label>
+              <select
+                value={form.fulfillmentMode}
+                onChange={(e) => setForm({ ...form, fulfillmentMode: e.target.value })}
+                className="input-field"
+              >
+                <option value="stock">Kho riêng</option>
+                <option value="supplier">Tự động NCC</option>
+                <option value="stock_then_supplier">Kho riêng trước, sau đó NCC</option>
+                <option value="manual">Giao tay</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Cơ chế định giá</label>
+              <select
+                value={form.pricingMode}
+                onChange={(e) => setForm({ ...form, pricingMode: e.target.value })}
+                className="input-field"
+              >
+                <option value="fixed">Giá cố định</option>
+                <option value="auto_margin">Tự động theo % lãi</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Giá vốn (VNĐ)</label>
+              <input
+                type="number"
+                min={0}
+                value={form.costVnd}
+                onChange={(e) => setForm({ ...form, costVnd: e.target.value })}
+                className="input-field font-mono-num"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Giá bán (VNĐ)</label>
+              <input
+                type="number"
+                min={0}
+                max={100000000}
+                value={form.priceVnd}
+                onChange={(e) => setForm({ ...form, priceVnd: e.target.value })}
+                className="input-field font-mono-num"
+              />
+            </div>
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs sm:col-span-2 dark:border-zinc-800 dark:bg-zinc-950/60">
+              Lợi nhuận dự kiến:{' '}
+              <strong
+                className={`font-mono-num ${
+                  previewProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {formatVnd(previewProfit)} ({previewMargin}%)
+              </strong>
+            </div>
+            {form.pricingMode === 'auto_margin' && (
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-500">% lợi nhuận mục tiêu</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  value={form.marginPct}
+                  onChange={(e) => setForm({ ...form, marginPct: e.target.value })}
+                  className="input-field font-mono-num"
+                />
+              </div>
+            )}
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Trạng thái bán</label>
+              <select
+                value={form.saleStatus}
+                onChange={(e) => setForm({ ...form, saleStatus: e.target.value })}
+                className="input-field"
+              >
+                <option value="active">Đang bán</option>
+                <option value="out_of_stock">Hết hàng</option>
+                <option value="archived">Ẩn</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Kiểu bảo hành</label>
+              <select
+                value={form.warrantyType}
+                onChange={(e) => setForm({ ...form, warrantyType: e.target.value })}
+                className="input-field"
+              >
+                <option value="none">Không bảo hành</option>
+                <option value="days">Theo ngày</option>
+                <option value="months">Theo tháng</option>
+                <option value="lifetime">Trọn đời</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Số ngày / tháng BH</label>
+              <input
+                type="number"
+                min={0}
+                value={form.warrantyDuration}
+                onChange={(e) => setForm({ ...form, warrantyDuration: e.target.value })}
+                className="input-field font-mono-num"
+              />
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <label className="text-xs font-medium text-zinc-500">Điều kiện bảo hành</label>
+              <textarea
+                rows={2}
+                value={form.warrantyTerms}
+                onChange={(e) => setForm({ ...form, warrantyTerms: e.target.value })}
+                className="input-field"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
+              <input
+                type="checkbox"
+                checked={form.customerInputRequired}
+                onChange={(e) => setForm({ ...form, customerInputRequired: e.target.checked })}
+              />
+              Yêu cầu khách nhập email / tài khoản
+            </label>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-500">Ngưỡng cảnh báo tồn kho</label>
+              <input
+                type="number"
+                min={0}
+                value={form.lowStockThreshold}
+                onChange={(e) => setForm({ ...form, lowStockThreshold: e.target.value })}
+                className="input-field font-mono-num"
+              />
+            </div>
+            {form.customerInputRequired && (
+              <>
+                <input
+                  value={form.customerInputLabel}
+                  onChange={(e) => setForm({ ...form, customerInputLabel: e.target.value })}
+                  placeholder="Nhãn ô nhập (VD: Email Canva)"
+                  className="input-field"
+                />
+                <input
+                  value={form.customerInputPlaceholder}
+                  onChange={(e) => setForm({ ...form, customerInputPlaceholder: e.target.value })}
+                  placeholder="Gợi ý (VD: tenban@gmail.com)"
+                  className="input-field"
+                />
+              </>
+            )}
+            <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Hủy
+              </button>
+              <button type="submit" className="btn-primary cursor-pointer px-5 py-2 text-sm">
+                Lưu sản phẩm
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
-            <div className="divide-y divide-[#EFF2F6] rounded-lg border border-[#E4E8EF]">
-              {offerProduct.offers.length === 0 ? (
-                <div className="p-4 text-xs text-[#526075]">Chưa gắn nguồn NCC nào.</div>
-              ) : offerProduct.offers.map((offer) => (
-                <div key={offer.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
+      {catModalOpen && (
+        <Modal title="Quản lý danh mục sản phẩm" onClose={() => setCatModalOpen(false)} size="lg">
+          <div className="space-y-5">
+            <form onSubmit={handleSaveCategory} className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <input
+                required
+                value={catForm.name}
+                onChange={(e) =>
+                  setCatForm((prev) => ({
+                    ...prev,
+                    name: e.target.value,
+                    slug: editingCatId ? prev.slug : slugifyVietnamese(e.target.value),
+                  }))
+                }
+                placeholder="Tên danh mục"
+                className="input-field"
+              />
+              <input
+                required
+                value={catForm.slug}
+                onChange={(e) => setCatForm({ ...catForm, slug: e.target.value })}
+                placeholder="slug-danh-muc"
+                className="input-field font-mono-num"
+              />
+              <input
+                value={catForm.description}
+                onChange={(e) => setCatForm({ ...catForm, description: e.target.value })}
+                placeholder="Mô tả ngắn"
+                className="input-field"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  value={catForm.defaultMarginPct}
+                  onChange={(e) => setCatForm({ ...catForm, defaultMarginPct: e.target.value })}
+                  placeholder="% lãi"
+                  className="input-field font-mono-num w-28"
+                />
+                <button type="submit" className="btn-primary flex-1 cursor-pointer px-3 py-2 text-sm">
+                  {editingCatId ? 'Cập nhật' : 'Thêm'}
+                </button>
+              </div>
+            </form>
+
+            <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+              {categories.map((cat) => (
+                <div key={cat.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
                   <div>
-                    <span className="font-mono-num text-xs font-semibold text-[#0B6E4F]">#{offer.priority}</span>{' '}
-                    <strong>{offer.supplierName}</strong> · mã SP: <span className="font-mono-num text-xs">{offer.externalProductId}</span>
+                    <div className="font-semibold">{cat.name}</div>
+                    <div className="font-mono-num text-xs text-zinc-500">
+                      {cat.slug} · Lãi mặc định: {cat.defaultMarginPct ?? 15}%
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono-num text-xs">{formatVnd(offer.costVnd)}</span>
-                    <button type="button" onClick={() => void handleDeleteOffer(offerProduct.id, offer.id)} className="text-xs text-[#9B1C1C] hover:underline cursor-pointer">Xóa</button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCatId(cat.id);
+                      setCatForm({
+                        name: cat.name,
+                        slug: cat.slug,
+                        description: cat.description ?? '',
+                        defaultMarginPct: String(cat.defaultMarginPct ?? 15),
+                      });
+                    }}
+                    className={ROW_BUTTON_CLASS}
+                  >
+                    <Pencil className="h-3.5 w-3.5" /> Sửa
+                  </button>
                 </div>
               ))}
             </div>
-
-            <form onSubmit={handleAddOffer} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-              <select required value={newOffer.supplierId} onChange={(e) => setNewOffer({ ...newOffer, supplierId: e.target.value })} className="input-field">
-                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-              <input required value={newOffer.externalProductId} onChange={(e) => setNewOffer({ ...newOffer, externalProductId: e.target.value })} placeholder="ID SP tại NCC" className="input-field" />
-              <input required type="number" min={1} value={newOffer.priority} onChange={(e) => setNewOffer({ ...newOffer, priority: e.target.value })} placeholder="Ưu tiên" className="input-field font-mono-num" />
-              <button type="submit" className="btn-primary px-3 py-2 text-sm cursor-pointer">Gắn nguồn</button>
-            </form>
           </div>
-        </div>
+        </Modal>
       )}
-    </div>
+
+      {offerProduct && (
+        <Modal
+          title={`Nguồn NCC: ${offerProduct.name}`}
+          onClose={() => setOfferProduct(null)}
+          size="xl"
+        >
+          <div className="space-y-4">
+            <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+              {offerProduct.offers.length === 0 ? (
+                <div className="p-4 text-xs text-zinc-500">Chưa gắn nguồn NCC nào.</div>
+              ) : (
+                offerProduct.offers.map((offer) => (
+                  <div
+                    key={offer.id}
+                    className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
+                  >
+                    <div>
+                      <span className="font-mono-num mr-2 rounded bg-cyan-500/10 px-1.5 py-0.5 text-xs font-semibold text-cyan-700 dark:text-cyan-300">
+                        #{offer.priority}
+                      </span>
+                      <strong>{offer.supplierName}</strong>
+                      <span className="ml-2 font-mono-num text-xs text-zinc-500">
+                        ID: {offer.externalProductId}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono-num text-xs font-semibold">
+                        {formatVnd(offer.costVnd)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteOffer(offerProduct.id, offer.id)}
+                        className="cursor-pointer text-xs font-medium text-red-600 hover:underline dark:text-red-400"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form onSubmit={handleAddOffer} className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1.5fr_1fr_80px_110px_auto]">
+              <select
+                required
+                value={newOffer.supplierId}
+                onChange={(e) => {
+                  setNewOffer({ ...newOffer, supplierId: e.target.value });
+                  setSupCatalog([]);
+                }}
+                className="input-field"
+              >
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.hasApiKey ? 'Có key' : 'Chưa key'})
+                  </option>
+                ))}
+              </select>
+              <input
+                required
+                value={newOffer.externalProductId}
+                onChange={(e) => setNewOffer({ ...newOffer, externalProductId: e.target.value })}
+                placeholder="ID SP tại NCC"
+                className="input-field font-mono-num"
+              />
+              <input
+                required
+                type="number"
+                min={1}
+                value={newOffer.priority}
+                onChange={(e) => setNewOffer({ ...newOffer, priority: e.target.value })}
+                placeholder="Ưu tiên"
+                title="Độ ưu tiên (nhỏ hơn chạy trước)"
+                className="input-field font-mono-num"
+              />
+              <input
+                type="number"
+                min={0}
+                value={newOffer.costVnd}
+                onChange={(e) => setNewOffer({ ...newOffer, costVnd: e.target.value })}
+                placeholder="Giá vốn"
+                className="input-field font-mono-num"
+              />
+              <button type="submit" className="btn-primary cursor-pointer px-4 py-2 text-sm">
+                Gắn
+              </button>
+            </form>
+
+            <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={supCatalogLoading}
+                  onClick={() => void handleFetchSupCatalog()}
+                  className={ROW_BUTTON_CLASS}
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  {supCatalogLoading ? 'Đang tải danh mục NCC...' : 'Tải danh mục NCC để chọn nhanh'}
+                </button>
+                {supCatalog.length > 0 && (
+                  <input
+                    value={supCatalogSearch}
+                    onChange={(e) => setSupCatalogSearch(e.target.value)}
+                    placeholder="Lọc SP trong danh mục NCC..."
+                    className="input-field sm:w-64"
+                  />
+                )}
+              </div>
+              {supCatalog.length > 0 && (
+                <div className="scrollbar-thin max-h-56 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
+                  <table className="w-full text-left text-xs">
+                    <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
+                      {supCatalog
+                        .filter((item) =>
+                          item.name.toLowerCase().includes(supCatalogSearch.trim().toLowerCase()),
+                        )
+                        .slice(0, 60)
+                        .map((item) => (
+                          <tr key={item.externalProductId} className="hover:bg-zinc-50 dark:hover:bg-white/[0.03]">
+                            <td className="px-3 py-2 font-mono-num">{item.externalProductId}</td>
+                            <td className="px-3 py-2 font-medium">{item.name}</td>
+                            <td className="px-3 py-2 text-right font-mono-num">{formatVnd(item.costVnd)}</td>
+                            <td className="px-3 py-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setNewOffer((prev) => ({
+                                    ...prev,
+                                    externalProductId: item.externalProductId,
+                                    costVnd: String(item.costVnd),
+                                  }))
+                                }
+                                className="cursor-pointer font-semibold text-cyan-600 hover:underline dark:text-cyan-400"
+                              >
+                                Chọn
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }

@@ -1,7 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Send } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
-import { TICKET_CATEGORY_LABELS, TICKET_STATUS_LABELS, formatDateTime, formatVnd } from '../lib/format.ts';
+import {
+  TICKET_CATEGORY_LABELS,
+  TICKET_STATUS_LABELS,
+  TICKET_STATUS_STYLES,
+  formatDateTime,
+  formatVnd,
+} from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 
 interface TicketDetailData {
@@ -21,6 +27,7 @@ interface TicketDetailData {
   attachments: Array<{ id: string; fileName: string; url: string }>;
 }
 
+/** Trang chi tiết ticket hiển thị kết quả xử lý, ảnh bằng chứng và luồng trao đổi. */
 export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   const [data, setData] = useState<TicketDetailData | null>(null);
   const [reply, setReply] = useState('');
@@ -51,31 +58,46 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
   };
 
   if (error) {
-    return <div className="card-surface p-6 text-sm text-[#9B1C1C]">{error}</div>;
+    return (
+      <div className="card-surface mx-auto max-w-xl p-6 text-sm text-red-600 dark:text-red-400">
+        {error}
+      </div>
+    );
   }
   if (!data) {
-    return <div className="card-surface h-64 animate-pulse" />;
+    return <div className="card-surface mx-auto h-64 max-w-3xl animate-pulse bg-zinc-200/40 dark:bg-zinc-900/70" />;
   }
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      <Link to="/tickets" className="inline-flex items-center gap-1.5 text-sm text-[#526075] hover:text-[#0F172A]">
-        <ArrowLeft className="h-4 w-4" /> Danh sách ticket
+      <Link
+        to="/tickets"
+        className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" /> Danh sách ticket
       </Link>
 
-      <div className="card-surface p-6 space-y-3">
+      <div className="card-surface space-y-3 p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono-num text-sm font-semibold text-[#0B6E4F]">{data.ticket.ticketCode}</span>
-          <span className="rounded-full border border-[#E4E8EF] bg-[#F7F8FA] px-2.5 py-0.5 text-xs font-medium">
+          <span className="font-mono-num text-sm font-semibold text-cyan-700 dark:text-cyan-400">
+            {data.ticket.ticketCode}
+          </span>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+              TICKET_STATUS_STYLES[data.ticket.status] ?? ''
+            }`}
+          >
             {TICKET_CATEGORY_LABELS[data.ticket.category]} · {TICKET_STATUS_LABELS[data.ticket.status]}
           </span>
         </div>
-        <h1 className="text-xl font-bold text-[#0F172A]">{data.ticket.subject}</h1>
+        <h1 className="text-xl font-bold text-zinc-950 dark:text-zinc-50">{data.ticket.subject}</h1>
         {data.ticket.resolutionNote && (
-          <div className="rounded-lg border border-[#B6DFD1] bg-[#EAF5F1] p-3 text-sm text-[#0B6E4F]">
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3.5 text-sm text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200">
             <strong>Kết quả xử lý:</strong> {data.ticket.resolutionNote}
             {data.ticket.resolutionCreditVnd > 0 && (
-              <span className="ml-2 font-mono-num">(+{formatVnd(data.ticket.resolutionCreditVnd)} vào ví)</span>
+              <span className="font-mono-num ml-2 font-semibold">
+                (+{formatVnd(data.ticket.resolutionCreditVnd)} vào ví)
+              </span>
             )}
           </div>
         )}
@@ -87,7 +109,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
                 href={att.url}
                 target="_blank"
                 rel="noreferrer"
-                className="overflow-hidden rounded-lg border border-[#E4E8EF] bg-[#F7F8FA]"
+                className="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950"
               >
                 <img src={att.url} alt={att.fileName} className="h-24 w-24 object-cover" />
               </a>
@@ -100,16 +122,16 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
         {data.messages.map((msg) => (
           <div
             key={msg.id}
-            className={`rounded-xl border p-4 text-sm ${
+            className={`rounded-2xl border p-4 text-sm ${
               msg.authorRole === 'admin'
-                ? 'border-[#B6DFD1] bg-[#EAF5F1]/60'
+                ? 'border-cyan-500/25 bg-cyan-500/10 dark:border-cyan-400/25 dark:bg-cyan-400/10'
                 : msg.authorRole === 'system'
-                  ? 'border-[#E4E8EF] bg-[#F7F8FA] text-[#526075]'
-                  : 'border-[#E4E8EF] bg-white'
+                  ? 'border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400'
+                  : 'border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900'
             }`}
           >
-            <div className="mb-1 flex items-center justify-between text-xs text-[#526075]">
-              <span className="font-semibold text-[#0F172A]">
+            <div className="mb-1 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="font-semibold text-zinc-950 dark:text-zinc-100">
                 {msg.authorRole === 'admin' ? 'Admin' : msg.authorRole === 'system' ? 'Hệ thống' : 'Bạn'}
               </span>
               <span>{formatDateTime(msg.createdAt)}</span>
@@ -119,7 +141,7 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
         ))}
       </div>
 
-      <form onSubmit={handleReply} className="card-surface p-4 flex gap-2">
+      <form onSubmit={handleReply} className="card-surface flex gap-2 p-4">
         <input
           type="text"
           value={reply}
@@ -127,7 +149,10 @@ export function TicketDetailPage({ ticketId }: { ticketId: string }) {
           placeholder="Nhập phản hồi..."
           className="input-field"
         />
-        <button type="submit" className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-sm cursor-pointer">
+        <button
+          type="submit"
+          className="btn-primary inline-flex shrink-0 cursor-pointer items-center gap-1.5 px-4 py-2 text-sm"
+        >
           <Send className="h-4 w-4" /> Gửi
         </button>
       </form>

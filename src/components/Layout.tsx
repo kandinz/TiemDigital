@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 import {
-  ShieldCheck,
   Wallet,
   Package,
   LifeBuoy,
-  LayoutDashboard,
+  ShieldCheck,
   LogOut,
   LogIn,
   ShoppingCart,
@@ -16,7 +15,10 @@ import { useAuth } from '../lib/authContext.tsx';
 import { useCart } from '../lib/cartContext.tsx';
 import { formatVnd } from '../lib/format.ts';
 import { Link, useRouter } from '../lib/router.tsx';
+import { BrandLogo } from './BrandLogo.tsx';
+import { ThemeToggle } from './ThemeToggle.tsx';
 
+/** Khung giao diện cửa hàng với thanh đỉnh kính mờ theo phong cách TD Flow, hỗ trợ sáng/tối. */
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, walletBalanceVnd, signOut } = useAuth();
   const { totalCount } = useCart();
@@ -29,58 +31,57 @@ export function Layout({ children }: { children: React.ReactNode }) {
   };
 
   const navLinkClass = (active: boolean) =>
-    `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+    `inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
       active
-        ? 'bg-[#EAF5F1] text-[#0B6E4F]'
-        : 'text-[#526075] hover:bg-[#EFF2F6] hover:text-[#0F172A]'
+        ? 'bg-zinc-900 text-white shadow-sm dark:bg-white/14 dark:text-white'
+        : 'text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-zinc-100'
     }`;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-[#E4E8EF] bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-6">
-            <Link to="/" className="flex items-center gap-2.5 text-[#0F172A]">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B6E4F] text-white">
-                <ShieldCheck className="h-4.5 w-4.5" />
-              </span>
-              <span className="text-base font-bold tracking-tight">Tiệm Digital</span>
-            </Link>
-
-            <nav className="hidden md:flex items-center gap-1">
+    <div className="flex min-h-dvh flex-col bg-slate-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-100">
+      <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/85 pt-[env(safe-area-inset-top)] backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-950/85">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-4 lg:gap-6">
+            <BrandLogo />
+            <nav
+              aria-label="Điều hướng chính"
+              className="hidden items-center gap-1 rounded-full border border-zinc-200/80 bg-zinc-100/80 p-1 md:flex dark:border-white/10 dark:bg-white/[0.04]"
+            >
               <Link to="/" className={navLinkClass(path === '/' || path.startsWith('/products/'))}>
                 Sản phẩm
               </Link>
               {user && (
                 <>
                   <Link to="/orders" className={navLinkClass(path.startsWith('/orders'))}>
-                    <Package className="h-4 w-4" />
+                    <Package className="h-3.5 w-3.5" />
                     Đơn hàng
                   </Link>
                   <Link to="/tickets" className={navLinkClass(path.startsWith('/tickets'))}>
-                    <LifeBuoy className="h-4 w-4" />
+                    <LifeBuoy className="h-3.5 w-3.5" />
                     Ticket
                   </Link>
                 </>
               )}
               {user?.role === 'admin' && (
                 <Link to="/admin" className={navLinkClass(path.startsWith('/admin'))}>
-                  <LayoutDashboard className="h-4 w-4" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
                   Quản trị
                 </Link>
               )}
             </nav>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
+            <ThemeToggle />
+
             <Link
               to="/cart"
-              className="relative inline-flex items-center justify-center rounded-lg border border-[#E4E8EF] bg-white p-2 text-[#0F172A] hover:border-[#0B6E4F]"
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 transition-colors hover:border-cyan-500/50 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-cyan-400/50"
               title="Giỏ hàng"
             >
               <ShoppingCart className="h-4 w-4" />
               {totalCount > 0 && (
-                <span className="absolute -right-1.5 -top-1.5 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[#0B6E4F] px-1 font-mono-num text-[10px] font-bold text-white">
+                <span className="font-mono-num absolute -right-1.5 -top-1.5 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-cyan-600 px-1 text-[10px] font-bold text-white ring-2 ring-white dark:bg-cyan-400 dark:text-zinc-950 dark:ring-zinc-950">
                   {totalCount}
                 </span>
               )}
@@ -90,23 +91,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <>
                 <Link
                   to="/wallet"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D5DCE6] bg-[#F7F8FA] px-2.5 py-1.5 text-sm font-semibold text-[#0F172A] hover:border-[#0B6E4F] transition-colors"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 text-xs font-semibold text-cyan-700 transition-colors hover:border-cyan-500/60 hover:bg-cyan-500/15 sm:text-sm dark:border-cyan-400/30 dark:bg-cyan-400/10 dark:text-cyan-300 dark:hover:border-cyan-400/60"
                 >
-                  <Wallet className="h-4 w-4 text-[#0B6E4F]" />
+                  <Wallet className="h-3.5 w-3.5 shrink-0" />
                   <span className="font-mono-num">{formatVnd(walletBalanceVnd)}</span>
                 </Link>
                 <Link
                   to="/account"
-                  className="hidden sm:inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm text-[#526075] hover:bg-[#EFF2F6] hover:text-[#0F172A]"
+                  className="hidden h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 sm:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700"
                   title="Tài khoản"
                 >
-                  <User className="h-4 w-4" />
-                  <span>{user.username || user.name}</span>
+                  <User className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
+                  <span className="max-w-[110px] truncate">{user.username || user.name}</span>
                 </Link>
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="hidden sm:inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm text-[#526075] hover:bg-[#FDEEEE] hover:text-[#9B1C1C] transition-colors cursor-pointer"
+                  className="hidden h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-transparent text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-600 sm:inline-flex dark:text-zinc-400 dark:hover:text-red-400"
                   title="Đăng xuất"
                 >
                   <LogOut className="h-4 w-4" />
@@ -115,7 +116,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             ) : (
               <Link
                 to="/auth"
-                className="btn-primary hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-sm"
+                className="btn-primary hidden h-9 items-center gap-1.5 px-3.5 text-xs sm:inline-flex sm:text-sm"
               >
                 <LogIn className="h-4 w-4" />
                 Đăng nhập
@@ -125,7 +126,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setMobileOpen((v) => !v)}
-              className="md:hidden inline-flex items-center justify-center rounded-lg border border-[#E4E8EF] p-2 text-[#0F172A] cursor-pointer"
+              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 md:hidden dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
               aria-label="Menu"
             >
               {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -134,41 +135,94 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
 
         {mobileOpen && (
-          <div className="md:hidden border-t border-[#E4E8EF] bg-white px-4 py-3 space-y-1">
-            <Link to="/" onClick={() => setMobileOpen(false)} className="block rounded-lg px-3 py-2 text-sm hover:bg-[#EFF2F6]">Sản phẩm</Link>
-            <Link to="/cart" onClick={() => setMobileOpen(false)} className="block rounded-lg px-3 py-2 text-sm hover:bg-[#EFF2F6]">Giỏ hàng ({totalCount})</Link>
+          <div className="space-y-1 border-t border-zinc-200 bg-white px-4 py-3 md:hidden dark:border-zinc-800 dark:bg-zinc-950">
+            <Link
+              to="/"
+              onClick={() => setMobileOpen(false)}
+              className="block rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900"
+            >
+              Sản phẩm
+            </Link>
+            <Link
+              to="/cart"
+              onClick={() => setMobileOpen(false)}
+              className="block rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900"
+            >
+              Giỏ hàng ({totalCount})
+            </Link>
             {user ? (
               <>
-                <Link to="/orders" onClick={() => setMobileOpen(false)} className="block rounded-lg px-3 py-2 text-sm hover:bg-[#EFF2F6]">Đơn hàng</Link>
-                <Link to="/tickets" onClick={() => setMobileOpen(false)} className="block rounded-lg px-3 py-2 text-sm hover:bg-[#EFF2F6]">Ticket</Link>
-                <Link to="/account" onClick={() => setMobileOpen(false)} className="block rounded-lg px-3 py-2 text-sm hover:bg-[#EFF2F6]">Tài khoản</Link>
+                <Link
+                  to="/orders"
+                  onClick={() => setMobileOpen(false)}
+                  className="block rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                >
+                  Đơn hàng
+                </Link>
+                <Link
+                  to="/tickets"
+                  onClick={() => setMobileOpen(false)}
+                  className="block rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                >
+                  Ticket
+                </Link>
+                <Link
+                  to="/account"
+                  onClick={() => setMobileOpen(false)}
+                  className="block rounded-xl px-3 py-2.5 text-sm font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900"
+                >
+                  Tài khoản ({user.username})
+                </Link>
                 {user.role === 'admin' && (
-                  <Link to="/admin" onClick={() => setMobileOpen(false)} className="block rounded-lg px-3 py-2 text-sm font-semibold text-[#0B6E4F] hover:bg-[#EAF5F1]">Quản trị</Link>
+                  <Link
+                    to="/admin"
+                    onClick={() => setMobileOpen(false)}
+                    className="block rounded-xl bg-cyan-500/10 px-3 py-2.5 text-sm font-semibold text-cyan-700 dark:bg-cyan-400/10 dark:text-cyan-300"
+                  >
+                    Bảng quản trị Admin
+                  </Link>
                 )}
-                <button type="button" onClick={handleSignOut} className="w-full rounded-lg px-3 py-2 text-left text-sm text-[#9B1C1C] hover:bg-[#FDEEEE] cursor-pointer">
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="w-full cursor-pointer rounded-xl px-3 py-2.5 text-left text-sm font-medium text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                >
                   Đăng xuất
                 </button>
               </>
             ) : (
-              <Link to="/auth" onClick={() => setMobileOpen(false)} className="block rounded-lg px-3 py-2 text-sm font-semibold text-[#0B6E4F]">Đăng nhập</Link>
+              <Link
+                to="/auth"
+                onClick={() => setMobileOpen(false)}
+                className="block rounded-xl bg-cyan-600 px-3 py-2.5 text-center text-sm font-semibold text-white dark:bg-cyan-400 dark:text-zinc-950"
+              >
+                Đăng nhập
+              </Link>
             )}
           </div>
         )}
       </header>
 
-      <main className="flex-1 mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
-        {children}
-      </main>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">{children}</main>
 
-      <footer className="border-t border-[#E4E8EF] bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-6 text-sm text-[#526075] sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div>
-            <span className="font-semibold text-[#0F172A]">Tiệm Digital</span> · Cửa hàng sản phẩm số &amp; bản quyền phần mềm
+      <footer className="border-t border-zinc-200/80 bg-white/70 dark:border-zinc-800/80 dark:bg-zinc-950/80">
+        <div className="mx-auto grid max-w-7xl gap-6 px-4 py-8 text-sm text-zinc-600 sm:grid-cols-[1.5fr_1fr] sm:items-center sm:px-6 dark:text-zinc-400">
+          <div className="space-y-2.5">
+            <BrandLogo subtitle="Tài khoản & bản quyền số" />
+            <p className="max-w-md text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              Hệ thống bán sản phẩm số, tài khoản AI và key bản quyền minh bạch giá vốn, sổ cái ví bất biến và bảo hành rõ từng món.
+            </p>
           </div>
-          <div className="flex flex-wrap gap-4">
-            <Link to="/legal/terms" className="hover:text-[#0B6E4F]">Điều khoản &amp; Chủ quản</Link>
-            <Link to="/legal/privacy" className="hover:text-[#0B6E4F]">Bảo mật</Link>
-            <Link to="/legal/warranty" className="hover:text-[#0B6E4F]">Bảo hành &amp; Khiếu nại</Link>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium sm:justify-end">
+            <Link to="/legal/terms" className="hover:text-cyan-600 dark:hover:text-cyan-400">
+              Điều khoản &amp; Chủ quản
+            </Link>
+            <Link to="/legal/privacy" className="hover:text-cyan-600 dark:hover:text-cyan-400">
+              Chính sách bảo mật
+            </Link>
+            <Link to="/legal/warranty" className="hover:text-cyan-600 dark:hover:text-cyan-400">
+              Bảo hành &amp; Khiếu nại
+            </Link>
           </div>
         </div>
       </footer>

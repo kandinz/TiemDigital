@@ -12,14 +12,44 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-describe('18 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
-  it('registers all 18 real supplier adapters with proper capability groups', () => {
+describe('21 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
+  it('registers all 21 real supplier adapters with proper capability groups', () => {
     registerBuiltinAdapters();
     const list = listRegisteredAdapters();
-    expect(list).toHaveLength(18);
+    expect(list).toHaveLength(21);
     expect(getSupplierAdapter('aitools')?.capabilityGroup).toBe('key_and_lookup');
+    expect(getSupplierAdapter('apisieure68')?.capabilityGroup).toBe('key_and_lookup');
+    expect(getSupplierAdapter('phuongai')?.capabilityGroup).toBe('key_and_lookup');
+    expect(getSupplierAdapter('chipitishop')?.capabilityGroup).toBe('key_and_lookup');
     expect(getSupplierAdapter('chodaumoi')?.hasHistoryApi).toBe(false);
     expect(getSupplierAdapter('aiverse')?.capabilityGroup).toBe('no_key_no_lookup');
+  });
+
+  it('sends correct auth headers for digitalcore (Api-Key) and fishymarket (Bearer)', async () => {
+    registerBuiltinAdapters();
+    const capturedHeaders: Record<string, Headers> = {};
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const s = String(url);
+      const headers = new Headers(init?.headers);
+      if (s.includes('digitalcore.test')) capturedHeaders.digitalcore = headers;
+      if (s.includes('fishy.test')) capturedHeaders.fishymarket = headers;
+      return new Response(JSON.stringify({ products: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    await getSupplierAdapter('digitalcore')!.listCatalog!({
+      baseUrl: 'https://digitalcore.test',
+      apiKey: 'dc-key',
+    });
+    expect(capturedHeaders.digitalcore.get('Api-Key')).toBe('dc-key');
+
+    await getSupplierAdapter('fishymarket')!.listCatalog!({
+      baseUrl: 'https://fishy.test',
+      apiKey: 'fm-key',
+    });
+    expect(capturedHeaders.fishymarket.get('Authorization')).toBe('Bearer fm-key');
   });
 
   it('sends deterministic purchaseKey (never random UUID) for key-supporting adapters', async () => {
@@ -48,6 +78,9 @@ describe('18 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
       { adapterKey: 'tdsreseller', check: (_h, b, pk) => expect(b.idempotency_key).toBe(pk) },
       { adapterKey: 'daiphuc', check: (h, _b, pk) => expect(h.get('Idempotency-Key')).toBe(pk) },
       { adapterKey: 'pandoradigital', check: (h, _b, pk) => expect(h.get('Idempotency-Key')).toBe(pk) },
+      { adapterKey: 'apisieure68', check: (h, _b, pk) => expect(h.get('Idempotency-Key')).toBe(pk) },
+      { adapterKey: 'phuongai', check: (h, _b, pk) => expect(h.get('Idempotency-Key')).toBe(pk) },
+      { adapterKey: 'chipitishop', check: (_h, b, pk) => expect(b.requestId).toBe(pk) },
     ];
 
     for (const item of checks) {

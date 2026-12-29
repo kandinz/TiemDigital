@@ -1,6 +1,8 @@
 -- Tiem Digital v2 - Local/Staging seed data
 INSERT OR IGNORE INTO system_settings (key, value_json, is_encrypted, updated_at) VALUES
   ('pricing.default_margin_pct', '15', 0, 1766700000000),
+  ('pricing.usd_vnd_rate', '25500', 0, 1766700000000),
+  ('pricing.idr_vnd_rate', '1.65', 0, 1766700000000),
   ('wallet.min_topup_vnd', '10000', 0, 1766700000000),
   ('wallet.max_topup_vnd', '5000000', 0, 1766700000000),
   ('payment.namabank_public', '{"bankCode":"970428","bankName":"Nam A Bank","accountNumber":"0000000000","accountName":"CHU TAI KHOAN SHOP","expectedSenderDomains":["namabank.com.vn"],"lastFourDigits":"0000"}', 0, 1766700000000);
@@ -63,3 +65,33 @@ INSERT OR IGNORE INTO products (
     'active', 'months', 3, 'Bảo hành xuyên suốt 90 ngày. Không đổi nhóm Family khác trong quá trình sử dụng.',
     1, 'Email Google cần nâng cấp', 'tenban@gmail.com', 0, 5, 1766700000000, 1766700000000
   );
+
+-- Danh mục 23 nhà cung cấp MMO đồng bộ từ GumTool (không lưu API key trong repo công khai).
+INSERT OR IGNORE INTO suppliers (
+  id, code, name, adapter_key, capability_group, base_url, api_key_encrypted,
+  bot_url, badge_color, sort_order, balance_vnd, low_balance_threshold_vnd,
+  retry_on_timeout, is_active, created_at, updated_at
+) VALUES
+  ('sup_storebat', 'storebat', 'storebat', 'storebat', 'key_and_lookup', 'https://storebat.sarl', NULL, '@storeBatmanBot', 'indigo', 1, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_prodseller', 'prodseller', 'ProdSeller', 'prodseller', 'key_no_lookup', 'https://prodseller.com/v1', NULL, '@ProdSellerBot', 'blue', 2, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_aitools', 'aitools', 'AI TOOLS 🔥', 'aitools', 'key_and_lookup', 'https://canboso.com', NULL, '@aitoolify_bot', 'teal', 3, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_tdsreseller', 'tdsreseller', 'Tds Reseller Store', 'tdsreseller', 'key_no_lookup', 'https://tdsreseller.n.onjrnm.vip', NULL, '@Tdsresellerstorebot', 'amber', 4, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_shotix1shop', 'shotix1shop', 'shotix1shop', 'aitools', 'key_and_lookup', 'https://canboso.com', NULL, '@shotix1shopbot', 'purple', 5, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_daiphuc', 'daiphuc', 'Shop Acc Premium Auto', 'daiphuc', 'key_no_lookup', 'https://docs-tele.ryan-zola.dev', NULL, '@shop_acc_premium_bot', 'purple', 6, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_bite', 'bite', 'Bite Store', 'bite', 'key_and_lookup', 'https://reseller.bite-store.com', NULL, '@Bite_storee_bot', 'rose', 7, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_aiverse', 'aiverse', 'AIVerse X Hub', 'aiverse', 'no_key_no_lookup', 'https://aiversehub.store', NULL, '@AIVerseXBot', 'sky', 8, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_primedigital', 'primedigital', 'PrimeDigital', 'primedigital', 'key_no_lookup', 'https://prime-digital-ai.com', NULL, '@PrimeDigitalAIBot', 'emerald', 9, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_fatcatstore', 'fatcatstore', 'FatCat Store', 'fatcatstore', 'key_no_lookup', 'https://api.fatcatstore.click', NULL, '@fatcatstore_bot', 'orange', 10, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_fishymarket', 'fishymarket', 'Fishy Store', 'fishymarket', 'no_key_with_lookup', 'https://fishymarket.site', NULL, '@YTBREDEEMBOT', 'cyan', 11, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_taphoabanlo', 'taphoabanlo', 'Tạp Hoá Bán Lỗ', 'taphoabanlo', 'no_key_with_lookup', 'https://taikhoan.app', NULL, '@taphoabanlo_bot', 'amber', 12, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_hylehubstore', 'hylehubstore', 'HyLeHub Store', 'hylehubstore', 'no_key_with_lookup', 'https://hypervin.xyz', NULL, '@HyLeHubStore_bot', 'indigo', 13, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_chodaumoi', 'chodaumoi', 'CHỢ ĐẦU MỐI - MMO', 'chodaumoi', 'no_key_with_lookup', 'https://dbot.pro.vn', NULL, '@chodaumoi_bot', 'rose', 14, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_shopnguyenanh', 'shopnguyenanh', 'Shop Premium Nguyễn Anh', 'shopnguyenanh', 'no_key_with_lookup', 'https://nastele.online', NULL, '@shopnguyenanhbot', 'blue', 15, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_kaigubai', 'kaigubai', '2006MaxShop', 'kaigubai', 'key_and_lookup', 'https://sumistore.me', NULL, '@botsieure2006bot', 'teal', 16, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_digitalcore', 'digitalcore', 'DigitalCore Store', 'digitalcore', 'no_key_with_lookup', 'https://digitalcore.top', NULL, '@DCoreStoreBot', 'cyan', 17, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_pandoradigital', 'pandoradigital', 'Pandora Digital Store', 'pandoradigital', 'key_and_lookup', 'https://api.pandoradigital.shop', NULL, '@Pandora_Digital_bot', 'purple', 18, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_prastyaneki', 'prastyaneki', 'Prs Digital', 'prastyaneki', 'no_key_with_lookup', 'https://api.prastyaaneki.biz.id', NULL, '@prastyaneki_bot', 'emerald', 19, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_apisieure68', 'apisieure68', 'CHATGPT GIÁ RẺ (DIGITAL PRODUCT)', 'apisieure68', 'key_and_lookup', 'https://shop.tudonghoa.me', NULL, '@apisieure68_bot', 'orange', 20, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_phuongai', 'phuongai', 'TÀI KHOẢN AI GIÁ RẺ', 'phuongai', 'key_and_lookup', 'https://api-tgbot.testflighty.com/t/PA1', NULL, '@Phuong_AI_bot', 'sky', 21, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_shopmickey', 'shopmickey', 'Mickey Shop', 'aitools', 'key_and_lookup', 'https://canboso.com', NULL, '@shopmickey_bot', 'teal', 22, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_chipitishop', 'chipitishop', 'Chipiti Shop', 'chipitishop', 'key_and_lookup', 'https://telebot-sale.pod1click.workers.dev', NULL, '@chipiti_shop_bot', 'indigo', 23, 0, 200000, 0, 1, 1766700000000, 1766700000000);
