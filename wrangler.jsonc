@@ -4,6 +4,7 @@
   "pages_build_output_dir": "./dist",
   "compatibility_date": "2026-10-28",
   "services": [
-    { "binding": "PLATFORM", "service": "tiemdigital-v2-production" }
+    { "binding": "PLATFORM", "service": "tiemdigital-v2-production" },
+    { "binding": "HUB", "service": "tiemdigital-hub" }
   ]
 }
