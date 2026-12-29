@@ -5,7 +5,7 @@ import { TICKET_CATEGORY_LABELS, TICKET_STATUS_LABELS, formatDateTime, formatVnd
 interface AdminTicketSummary {
   id: string;
   ticketCode: string;
-  userEmail: string | null;
+  userUsername: string | null;
   category: string;
   status: string;
   priority: string;
@@ -18,13 +18,11 @@ interface AdminTicketDetail {
   ticket: {
     id: string;
     ticket_code: string;
-    user_id: string | null;
     category: string;
     status: string;
     subject: string;
     description: string;
     resolution_note: string | null;
-    bank_inbox_id: string | null;
     delivered_item_id: string | null;
     supplier_claim_status: string;
     supplier_recovered_vnd: number;
@@ -32,7 +30,6 @@ interface AdminTicketDetail {
   messages: Array<{ id: string; author_role: string; body: string; created_at: number }>;
   attachments: Array<{ id: string; fileName: string; url: string }>;
   deliveredUnit: { id: string; source_type: string; cost_vnd: number; supplier_id: string | null } | null;
-  bankInbox: { id: string; amount_vnd: number; source: string; sender_address: string } | null;
 }
 
 export function AdminTickets() {
@@ -44,8 +41,6 @@ export function AdminTickets() {
   const [resolutionNote, setResolutionNote] = useState('');
   const [payloadText, setPayloadText] = useState('');
   const [creditVnd, setCreditVnd] = useState('');
-  const [assignKind, setAssignKind] = useState<'order' | 'wallet'>('wallet');
-  const [assignTargetId, setAssignTargetId] = useState('');
   const [replyText, setReplyText] = useState('');
   const [claimStatus, setClaimStatus] = useState('none');
   const [recoveredVnd, setRecoveredVnd] = useState('0');
@@ -69,10 +64,7 @@ export function AdminTickets() {
     setDetail(res);
     setClaimStatus(res.ticket.supplier_claim_status);
     setRecoveredVnd(String(res.ticket.supplier_recovered_vnd ?? 0));
-    if (res.ticket.bank_inbox_id) {
-      setAction('assign_payment');
-      setAssignTargetId(res.ticket.user_id ?? '');
-    } else if (res.ticket.delivered_item_id) {
+    if (res.ticket.delivered_item_id) {
       setAction('replace_from_stock');
     } else {
       setAction('reject');
@@ -89,12 +81,6 @@ export function AdminTickets() {
     }
     if (action === 'manual_wallet_credit') {
       body.creditVnd = Number(creditVnd);
-    }
-    if (action === 'assign_payment') {
-      body.assignTarget =
-        assignKind === 'wallet'
-          ? { kind: 'wallet', userId: assignTargetId.trim() }
-          : { kind: 'order', orderId: assignTargetId.trim() };
     }
     try {
       await apiRequest(`/api/admin/tickets/${detail.ticket.id}/resolve`, {
@@ -176,7 +162,7 @@ export function AdminTickets() {
                 <span>{TICKET_CATEGORY_LABELS[t.category]} · {TICKET_STATUS_LABELS[t.status]}</span>
               </div>
               <div className="mt-1 text-sm font-medium text-[#0F172A]">{t.subject}</div>
-              <div className="mt-0.5 text-xs text-[#64748B]">{t.userEmail ?? 'Chưa gán khách'} · {formatDateTime(t.createdAt)}</div>
+              <div className="mt-0.5 text-xs text-[#64748B]">{t.userUsername ?? 'Chưa gán khách'} · {formatDateTime(t.createdAt)}</div>
             </button>
           ))}
         </div>
@@ -195,11 +181,6 @@ export function AdminTickets() {
               {detail.deliveredUnit && (
                 <div className="rounded-lg bg-[#F7F8FA] p-3 text-xs text-[#334155]">
                   Nguồn giao: <strong>{detail.deliveredUnit.source_type}</strong> · Giá vốn: <strong className="font-mono-num">{formatVnd(detail.deliveredUnit.cost_vnd)}</strong>
-                </div>
-              )}
-              {detail.bankInbox && (
-                <div className="rounded-lg bg-[#FEF4E6] p-3 text-xs text-[#9A5104]">
-                  Biến động ngân hàng: <strong className="font-mono-num">{formatVnd(detail.bankInbox.amount_vnd)}</strong> · {detail.bankInbox.source} · {detail.bankInbox.sender_address}
                 </div>
               )}
 
@@ -233,7 +214,6 @@ export function AdminTickets() {
                     <option value="replace_from_stock">Đổi hàng từ kho riêng</option>
                     <option value="replace_manual">Đổi hàng nhập tay</option>
                     <option value="manual_fulfill">Giao hàng thủ công</option>
-                    <option value="assign_payment">Gán biến động ngân hàng</option>
                     <option value="manual_wallet_credit">Cộng ví thủ công (1 lần)</option>
                     <option value="reject">Từ chối</option>
                   </select>
@@ -242,15 +222,6 @@ export function AdminTickets() {
                   )}
                   {action === 'manual_wallet_credit' && (
                     <input required type="number" min={1} value={creditVnd} onChange={(e) => setCreditVnd(e.target.value)} placeholder="Số tiền cộng ví (VNĐ)" className="input-field font-mono-num" />
-                  )}
-                  {action === 'assign_payment' && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <select value={assignKind} onChange={(e) => setAssignKind(e.target.value as 'order' | 'wallet')} className="input-field">
-                        <option value="wallet">Cộng vào ví user ID</option>
-                        <option value="order">Đánh dấu đã trả order ID</option>
-                      </select>
-                      <input required value={assignTargetId} onChange={(e) => setAssignTargetId(e.target.value)} placeholder="ID đơn hoặc ID user" className="input-field font-mono-num" />
-                    </div>
                   )}
                   <textarea required rows={2} value={resolutionNote} onChange={(e) => setResolutionNote(e.target.value)} placeholder="Ghi chú/lý do xử lý..." className="input-field" />
                   <button type="submit" className="btn-primary w-full py-2 text-sm cursor-pointer">Xác nhận xử lý ticket</button>

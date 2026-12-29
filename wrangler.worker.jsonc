@@ -3,7 +3,7 @@
   "name": "tiemdigital-v2",
   "main": "workers/index.ts",
   "compatibility_date": "2026-10-28",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -25,10 +25,11 @@
   ],
   "vars": {
     "ENVIRONMENT": "local",
-    "APP_ORIGIN": "http://localhost:8787"
+    "APP_ORIGIN": "http://localhost:8787",
+    "HUB_URL": "http://localhost:8790/id"
   },
   "triggers": {
-    "crons": ["* * * * *", "*/15 * * * *", "0 2 * * *"]
+    "crons": ["* * * * *", "*/15 * * * *"]
   },
   "observability": {
     "enabled": true
@@ -38,7 +39,8 @@
       "name": "tiemdigital-v2-staging",
       "vars": {
         "ENVIRONMENT": "staging",
-        "APP_ORIGIN": "https://staging.example.com"
+        "APP_ORIGIN": "https://staging.example.com",
+        "HUB_URL": "https://staging.example.com/id"
       },
       "d1_databases": [
         {
@@ -59,7 +61,8 @@
       "workers_dev": true,
       "vars": {
         "ENVIRONMENT": "production",
-        "APP_ORIGIN": "https://tiemdigital.pages.dev"
+        "APP_ORIGIN": "https://tiemdigital.pages.dev",
+        "HUB_URL": "https://tiemdigital.pages.dev/id"
       },
       "d1_databases": [
         {

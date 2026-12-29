@@ -13,7 +13,6 @@ interface DashboardData {
     openTicketsTotal: number;
     openTicketsByCategory: Record<string, number>;
     pausedProducts: number;
-    unmatchedBankEvents: number;
   };
   latestReconciliation: {
     severity: string;
@@ -39,7 +38,7 @@ export function AdminDashboard() {
     { label: 'Doanh thu đã thu', value: formatVnd(m.revenueVnd), sub: `${m.paidOrders} đơn đã trả` },
     { label: 'Giá vốn thực tế', value: formatVnd(m.costVnd), sub: `Chi phí BH ròng: ${formatVnd(m.netWarrantyCostVnd)}` },
     { label: 'Lợi nhuận ròng', value: formatVnd(m.netProfitVnd), sub: 'Đã trừ vốn & BH ròng' },
-    { label: 'Ticket đang mở', value: String(m.openTicketsTotal), sub: `${m.unmatchedBankEvents} biến động chưa khớp` },
+    { label: 'Ticket đang mở', value: String(m.openTicketsTotal), sub: 'Hỗ trợ, bảo hành, giao hàng' },
   ];
 
   return (
@@ -75,9 +74,9 @@ export function AdminDashboard() {
           </p>
         </Link>
         <Link to="/admin/payments" className="card-surface p-5 hover:border-[#0B6E4F]">
-          <div className="text-sm font-semibold text-[#0F172A]">Biến động ngân hàng</div>
+          <div className="text-sm font-semibold text-[#0F172A]">Tiền chuyển khoản</div>
           <p className="mt-1 text-xs text-[#526075]">
-            {m.unmatchedBankEvents} khoản chưa khớp hoặc chuyển trễ cần gán thủ công.
+            Xem tiền đã nhận và gán các khoản chưa rõ của ai.
           </p>
         </Link>
       </div>

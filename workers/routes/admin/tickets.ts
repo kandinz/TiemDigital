@@ -21,7 +21,7 @@ adminTicketRoutes.get('/', async (c) => {
   }
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const res = await c.env.DB.prepare(
-    `SELECT t.*, u.email AS user_email, u.username AS user_username,
+    `SELECT t.*, u.username AS user_username,
             o.order_code, s.name AS supplier_name
      FROM tickets t
      LEFT JOIN user u ON u.id = t.user_id
@@ -41,7 +41,6 @@ adminTicketRoutes.get('/', async (c) => {
       id: r.id,
       ticketCode: r.ticket_code,
       userId: r.user_id,
-      userEmail: r.user_email,
       userUsername: r.user_username,
       category: r.category,
       status: r.status,
@@ -51,7 +50,6 @@ adminTicketRoutes.get('/', async (c) => {
       orderId: r.order_id,
       orderCode: r.order_code,
       deliveredItemId: r.delivered_item_id,
-      bankInboxId: r.bank_inbox_id,
       supplierId: r.supplier_id,
       supplierName: r.supplier_name,
       resolutionAction: r.resolution_action,
@@ -73,7 +71,7 @@ adminTicketRoutes.get('/:id', async (c) => {
   if (!ticket) {
     return c.json({ error: 'Ticket not found' }, 404);
   }
-  const [messages, attachments, deliveredUnit, bankInbox] = await Promise.all([
+  const [messages, attachments, deliveredUnit] = await Promise.all([
     c.env.DB.prepare(
       'SELECT id, author_id, author_role, body, created_at FROM ticket_messages WHERE ticket_id = ?1 ORDER BY created_at ASC',
     )
@@ -86,9 +84,6 @@ adminTicketRoutes.get('/:id', async (c) => {
       .all(),
     ticket.delivered_item_id
       ? c.env.DB.prepare('SELECT * FROM delivered_items WHERE id = ?1').bind(ticket.delivered_item_id).first()
-      : Promise.resolve(null),
-    ticket.bank_inbox_id
-      ? c.env.DB.prepare('SELECT * FROM bank_inbox WHERE id = ?1').bind(ticket.bank_inbox_id).first()
       : Promise.resolve(null),
   ]);
 
@@ -103,7 +98,6 @@ adminTicketRoutes.get('/:id', async (c) => {
       url: `/api/tickets/${id}/attachments/${String(a.id)}`,
     })),
     deliveredUnit,
-    bankInbox,
   });
 });
 
@@ -112,7 +106,6 @@ const resolveSchema = z.object({
     'replace_from_stock',
     'replace_manual',
     'manual_fulfill',
-    'assign_payment',
     'manual_wallet_credit',
     'reject',
     'note_only',
@@ -120,12 +113,6 @@ const resolveSchema = z.object({
   resolutionNote: z.string().min(2).max(2000),
   replacementPayloads: z.array(z.string().min(1)).optional(),
   creditVnd: z.number().int().positive().optional(),
-  assignTarget: z
-    .discriminatedUnion('kind', [
-      z.object({ kind: z.literal('order'), orderId: z.string().min(1) }),
-      z.object({ kind: z.literal('wallet'), userId: z.string().min(1) }),
-    ])
-    .optional(),
   supplierClaimStatus: z.enum(['none', 'pending', 'recovered', 'rejected']).optional(),
   supplierRecoveredVnd: z.number().int().min(0).optional(),
 });

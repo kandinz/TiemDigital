@@ -4,9 +4,7 @@ import { apiRequest } from './api.ts';
 export interface AuthUser {
   id: string;
   name: string;
-  email: string;
-  username: string | null;
-  displayUsername: string | null;
+  username: string;
   role: 'customer' | 'admin';
   telegramChatId: string | null;
 }
@@ -50,9 +48,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshMe]);
 
   const signOut = useCallback(async () => {
-    await apiRequest('/api/auth/sign-out', { method: 'POST', body: JSON.stringify({}) }).catch(() => {});
-    setUser(null);
-    setWalletBalanceVnd(0);
+    // Đi tiếp tới trung tâm để đăng xuất cả ở đó; trung tâm sẽ đưa về lại trang chủ.
+    const { next } = await apiRequest<{ next: string }>('/api/auth/sign-out', { method: 'POST' });
+    window.location.assign(next);
   }, []);
 
   return (

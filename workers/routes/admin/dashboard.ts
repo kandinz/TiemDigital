@@ -5,7 +5,7 @@ export const adminDashboardRoutes = new Hono<AppEnv>();
 
 adminDashboardRoutes.get('/', async (c) => {
   const db = c.env.DB;
-  const [sales, tickets, pausedProducts, unmatchedInbox, latestRecon] = await Promise.all([
+  const [sales, tickets, pausedProducts, latestRecon] = await Promise.all([
     db
       .prepare(
         `SELECT COUNT(*) AS paid_orders,
@@ -26,11 +26,6 @@ adminDashboardRoutes.get('/', async (c) => {
     db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM products WHERE sale_status IN ('paused_price_anomaly', 'paused_loss_risk')`,
-      )
-      .first<{ cnt: number }>(),
-    db
-      .prepare(
-        `SELECT COUNT(*) AS cnt FROM bank_inbox WHERE match_status IN ('unmatched', 'late_matched_ticket')`,
       )
       .first<{ cnt: number }>(),
     db
@@ -78,7 +73,6 @@ adminDashboardRoutes.get('/', async (c) => {
       openTicketsTotal,
       openTicketsByCategory,
       pausedProducts: pausedProducts?.cnt ?? 0,
-      unmatchedBankEvents: unmatchedInbox?.cnt ?? 0,
     },
     latestReconciliation: latestRecon
       ? {

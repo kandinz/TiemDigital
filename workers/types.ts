@@ -44,15 +44,7 @@ export type SupplierPurchaseStatus =
   | 'escalated_ticket';
 
 export type PaymentIntentKind = 'order' | 'wallet_topup';
-export type PaymentIntentStatus = 'pending' | 'matched' | 'expired' | 'late_ticketed' | 'cancelled';
-
-export type BankInboxSource = 'gmail_namabank' | 'sepay';
-export type BankInboxMatchStatus =
-  | 'matched'
-  | 'unmatched'
-  | 'late_matched_ticket'
-  | 'spoof_rejected'
-  | 'manually_assigned';
+export type PaymentIntentStatus = 'pending' | 'matched' | 'expired' | 'cancelled';
 
 export type TicketCategory =
   | 'fulfillment_issue'
@@ -67,7 +59,6 @@ export type TicketResolutionAction =
   | 'replace_from_stock'
   | 'replace_manual'
   | 'manual_fulfill'
-  | 'assign_payment'
   | 'manual_wallet_credit'
   | 'reject'
   | 'note_only';
@@ -81,46 +72,28 @@ export interface Env {
   EVENTS?: Queue;
   ENVIRONMENT: string;
   APP_ORIGIN: string;
-  BETTER_AUTH_SECRET: string;
   DELIVERY_KEY: string;
-  TURNSTILE_SECRET?: string;
+  /** Địa chỉ trung tâm tài khoản và thanh toán. */
+  HUB_URL?: string;
+  /** Khóa chung với trung tâm, bằng SHOP_SECRET ở đó. */
+  HUB_SECRET?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_ADMIN_CHAT_ID?: string;
-  SEPAY_WEBHOOK_SECRET?: string;
 }
 
 export interface SessionUser {
   id: string;
   name: string;
-  email: string;
-  username: string | null;
-  displayUsername: string | null;
+  username: string;
   role: UserRole;
   telegramChatId: string | null;
 }
 
 export interface AppVariables {
   user: SessionUser | null;
-  sessionId: string | null;
 }
 
 export interface AppEnv {
   Bindings: Env;
   Variables: AppVariables;
-}
-
-export interface NamABankPublicConfig {
-  bankCode: string;
-  bankName: string;
-  accountNumber: string;
-  accountName: string;
-  expectedSenderDomains: string[];
-  lastFourDigits: string;
-}
-
-export interface NamABankSecretConfig {
-  gmailAddress: string;
-  appPassword: string;
-  imapHost: string;
-  imapPort: number;
 }

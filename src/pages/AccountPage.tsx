@@ -1,21 +1,11 @@
 import React, { useState } from 'react';
 import { User, Lock } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
-import { useAuth } from '../lib/authContext.tsx';
+import { useAuth, type AuthUser } from '../lib/authContext.tsx';
 import { Link } from '../lib/router.tsx';
 
 export function AccountPage() {
-  const { user, refreshMe } = useAuth();
-  const [name, setName] = useState(user?.name ?? '');
-  const [telegramChatId, setTelegramChatId] = useState(user?.telegramChatId ?? '');
-  const [profileMsg, setProfileMsg] = useState<string | null>(null);
-  const [profileErr, setProfileErr] = useState<string | null>(null);
-
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [pwMsg, setPwMsg] = useState<string | null>(null);
-  const [pwErr, setPwErr] = useState<string | null>(null);
-
+  const { user } = useAuth();
   if (!user) {
     return (
       <div className="card-surface mx-auto max-w-md p-8 text-center space-y-3">
@@ -24,6 +14,17 @@ export function AccountPage() {
       </div>
     );
   }
+
+  return <AccountForm user={user} />;
+}
+
+/** Tách riêng để các ô chỉ được điền khi đã tải xong người dùng. */
+function AccountForm({ user }: { user: AuthUser }) {
+  const { refreshMe } = useAuth();
+  const [name, setName] = useState(user.name);
+  const [telegramChatId, setTelegramChatId] = useState(user.telegramChatId ?? '');
+  const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [profileErr, setProfileErr] = useState<string | null>(null);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,23 +42,6 @@ export function AccountPage() {
     }
   };
 
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPwMsg(null);
-    setPwErr(null);
-    try {
-      await apiRequest('/api/account/password', {
-        method: 'POST',
-        body: JSON.stringify({ currentPassword, newPassword }),
-      });
-      setCurrentPassword('');
-      setNewPassword('');
-      setPwMsg('Đã đổi mật khẩu thành công.');
-    } catch (err) {
-      setPwErr(err instanceof Error ? err.message : 'Đổi mật khẩu thất bại');
-    }
-  };
-
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <h1 className="text-xl font-bold text-[#0F172A]">Tài khoản của bạn</h1>
@@ -66,9 +50,8 @@ export function AccountPage() {
         <div className="flex items-center gap-2 text-base font-semibold text-[#0F172A]">
           <User className="h-4 w-4 text-[#0B6E4F]" /> Thông tin cá nhân
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs text-[#526075]">
-          <div>Email: <strong className="text-[#0F172A]">{user.email}</strong></div>
-          <div>Username: <strong className="font-mono-num text-[#0F172A]">{user.username ?? '—'}</strong></div>
+        <div className="text-xs text-[#526075]">
+          Tên đăng nhập: <strong className="font-mono-num text-[#0F172A]">{user.username}</strong>
         </div>
         <div className="space-y-1.5">
           <label className="text-sm font-medium">Tên hiển thị</label>
@@ -83,22 +66,12 @@ export function AccountPage() {
         <button type="submit" className="btn-primary px-4 py-2 text-sm cursor-pointer">Lưu thay đổi</button>
       </form>
 
-      <form onSubmit={handleChangePassword} className="card-surface p-6 space-y-4">
+      <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-6">
         <div className="flex items-center gap-2 text-base font-semibold text-[#0F172A]">
-          <Lock className="h-4 w-4 text-[#0B6E4F]" /> Đổi mật khẩu
+          <Lock className="h-4 w-4 text-[#0B6E4F]" /> Mật khẩu
         </div>
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium">Mật khẩu hiện tại</label>
-          <input required type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="input-field" />
-        </div>
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium">Mật khẩu mới (tối thiểu 8 ký tự)</label>
-          <input required minLength={8} type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="input-field" />
-        </div>
-        {pwMsg && <p className="text-xs font-medium text-[#0B6E4F]">{pwMsg}</p>}
-        {pwErr && <p className="text-xs text-[#9B1C1C]">{pwErr}</p>}
-        <button type="submit" className="btn-primary px-4 py-2 text-sm cursor-pointer">Cập nhật mật khẩu</button>
-      </form>
+        <a href="/api/hub/account" className="btn-secondary px-4 py-2 text-sm">Đổi mật khẩu</a>
+      </div>
     </div>
   );
 }

@@ -8,7 +8,7 @@ export const adminFinanceRoutes = new Hono<AppEnv>();
 
 adminFinanceRoutes.get('/ledger', async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT l.*, u.email AS user_email, u.username AS user_username
+    `SELECT l.*, u.username AS user_username
      FROM wallet_ledger l
      JOIN user u ON u.id = l.user_id
      ORDER BY l.created_at DESC, l.rowid DESC
@@ -19,7 +19,6 @@ adminFinanceRoutes.get('/ledger', async (c) => {
     entries: rows.results.map((r) => ({
       id: r.id,
       userId: r.user_id,
-      userEmail: r.user_email,
       userUsername: r.user_username,
       entryType: r.entry_type,
       amountVnd: r.amount_vnd,
@@ -35,7 +34,7 @@ adminFinanceRoutes.get('/ledger', async (c) => {
 
 adminFinanceRoutes.get('/users', async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT u.id, u.name, u.email, u.username, u.role, COALESCE(w.balance_vnd, 0) AS balance_vnd
+    `SELECT u.id, u.name, u.username, u.role, COALESCE(w.balance_vnd, 0) AS balance_vnd
      FROM user u
      LEFT JOIN wallets w ON w.user_id = u.id
      ORDER BY u.createdAt DESC

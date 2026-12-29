@@ -7,7 +7,7 @@ import { creditWalletAtomic, getWalletBalance } from '../workers/services/wallet
 describe('Multi-Supplier Orchestration & No-Auto-Refund Policy', () => {
   it('falls back to second supplier when first supplier is out of stock', async () => {
     const ctx = createTestContext();
-    await ctx.seedUser({ id: 'u1', email: 'u1@test.com', username: 'u1' });
+    await ctx.seedUser({ id: 'u1', username: 'u1' });
     await creditWalletAtomic(ctx.env.DB, {
       userId: 'u1',
       amountVnd: 100_000,
@@ -71,7 +71,7 @@ describe('Multi-Supplier Orchestration & No-Auto-Refund Policy', () => {
 
   it('persists purchase_key before calling supplier and never buys twice on network timeout', async () => {
     const ctx = createTestContext();
-    await ctx.seedUser({ id: 'u1', email: 'u1@test.com', username: 'u1' });
+    await ctx.seedUser({ id: 'u1', username: 'u1' });
     await creditWalletAtomic(ctx.env.DB, {
       userId: 'u1',
       amountVnd: 100_000,
@@ -141,7 +141,7 @@ describe('Multi-Supplier Orchestration & No-Auto-Refund Policy', () => {
 
   it('creates fulfillment_issue ticket and NEVER auto-refunds when all suppliers fail', async () => {
     const ctx = createTestContext();
-    await ctx.seedUser({ id: 'u1', email: 'u1@test.com', username: 'u1' });
+    await ctx.seedUser({ id: 'u1', username: 'u1' });
     await creditWalletAtomic(ctx.env.DB, {
       userId: 'u1',
       amountVnd: 100_000,

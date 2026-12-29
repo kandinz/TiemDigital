@@ -13,9 +13,9 @@ import { creditWalletAtomic, getWalletBalance } from '../workers/services/wallet
 describe('Tickets, Concurrency Safety, Warranty & Tenant Isolation', () => {
   it('blocks two admins from crediting the same ticket concurrently (executes exactly once)', async () => {
     const ctx = createTestContext();
-    await ctx.seedUser({ id: 'custA', email: 'a@test.com', username: 'custA' });
-    await ctx.seedUser({ id: 'adm1', email: 'adm1@test.com', username: 'adm1', role: 'admin' });
-    await ctx.seedUser({ id: 'adm2', email: 'adm2@test.com', username: 'adm2', role: 'admin' });
+    await ctx.seedUser({ id: 'custA', username: 'custA' });
+    await ctx.seedUser({ id: 'adm1', username: 'adm1', role: 'admin' });
+    await ctx.seedUser({ id: 'adm2', username: 'adm2', role: 'admin' });
 
     const created = await createCustomerTicket(ctx.env, {
       userId: 'custA',
@@ -49,8 +49,8 @@ describe('Tickets, Concurrency Safety, Warranty & Tenant Isolation', () => {
 
   it('denies Customer A from reading Customer B private R2 ticket attachment and hides cost/supplier from customer order DTO', async () => {
     const ctx = createTestContext();
-    await ctx.seedUser({ id: 'custA', email: 'a@test.com', username: 'custA' });
-    await ctx.seedUser({ id: 'custB', email: 'b@test.com', username: 'custB' });
+    await ctx.seedUser({ id: 'custA', username: 'custA' });
+    await ctx.seedUser({ id: 'custB', username: 'custB' });
 
     await creditWalletAtomic(ctx.env.DB, {
       userId: 'custB',
@@ -125,8 +125,8 @@ describe('Tickets, Concurrency Safety, Warranty & Tenant Isolation', () => {
 
   it('preserves original warranty_expires_at when replacing a defective item', async () => {
     const ctx = createTestContext();
-    await ctx.seedUser({ id: 'custB', email: 'b@test.com', username: 'custB' });
-    await ctx.seedUser({ id: 'adm', email: 'adm@test.com', username: 'adm', role: 'admin' });
+    await ctx.seedUser({ id: 'custB', username: 'custB' });
+    await ctx.seedUser({ id: 'adm', username: 'adm', role: 'admin' });
 
     await creditWalletAtomic(ctx.env.DB, {
       userId: 'custB',

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AppEnv, LedgerEntryType } from '../types.ts';
 import { requireAuth } from '../lib/auth.ts';
 import { getSetting } from '../lib/settings.ts';
-import { createPaymentIntent } from '../services/payments.ts';
+import { createTopupIntent, PaymentRefusedError } from '../services/payments.ts';
 import { getWalletBalance, listWalletLedger } from '../services/wallet.ts';
 
 export const walletRoutes = new Hono<AppEnv>();
@@ -75,11 +75,7 @@ walletRoutes.post('/topup', async (c) => {
     return c.json({ error: 'Invalid topup amount' }, 400);
   }
   try {
-    const intent = await createPaymentIntent(c.env.DB, {
-      kind: 'wallet_topup',
-      userId: user.id,
-      originalVnd: parsed.data.amountVnd,
-    });
+    const intent = await createTopupIntent(c.env, { userId: user.id, amountVnd: parsed.data.amountVnd });
     return c.json(
       {
         paymentIntent: {
@@ -99,6 +95,9 @@ walletRoutes.post('/topup', async (c) => {
       201,
     );
   } catch (error) {
-    return c.json({ error: error instanceof Error ? error.message : 'Unable to create topup intent' }, 400);
+    if (error instanceof PaymentRefusedError) {
+      return c.json({ error: error.message }, error.statusCode);
+    }
+    throw error;
   }
 });

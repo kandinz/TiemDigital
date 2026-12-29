@@ -14,6 +14,7 @@ const target = config.env?.[environment];
 if (
   !target ||
   !target.vars?.APP_ORIGIN?.startsWith('https://') ||
+  !target.vars.HUB_URL?.startsWith('https://') ||
   target.vars.ENVIRONMENT !== environment ||
   JSON.stringify(target).includes('example.com') ||
   JSON.stringify(target).includes('00000000-0000-0000-0000-000000000000')
@@ -34,7 +35,7 @@ if (secretCheck.status !== 0) {
 }
 
 const configuredSecrets = JSON.parse(secretCheck.stdout);
-for (const name of ['BETTER_AUTH_SECRET', 'DELIVERY_KEY']) {
+for (const name of ['HUB_SECRET', 'DELIVERY_KEY']) {
   if (!configuredSecrets.some((entry) => entry.name === name)) {
     throw new Error(`Missing required Worker secret: ${name}`);
   }

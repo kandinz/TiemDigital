@@ -1,75 +1,48 @@
-import type { Env, SessionUser, UserRole } from '../types.ts';
 import type { Context, Next } from 'hono';
-import type { AppEnv } from '../types.ts';
-import { betterAuth } from 'better-auth';
-import { username } from 'better-auth/plugins';
+import { getCookie } from 'hono/cookie';
+import type { AppEnv, Env } from '../types.ts';
+import { claimHubCheck, findSessionUser, saveHubProfile, type UserRow } from '../services/users.ts';
+import { fetchHubProfile, isHubReady } from './hub.ts';
 
-/**
- * Khởi tạo Better Auth gắn trực tiếp Cloudflare D1 binding và plugin đăng nhập bằng username/email.
- */
-export function createAuth(env: Env) {
-  const isProd = env.ENVIRONMENT === 'production';
-  return betterAuth({
-    database: env.DB,
-    secret: env.BETTER_AUTH_SECRET,
-    baseURL: env.APP_ORIGIN,
-    trustedOrigins: [env.APP_ORIGIN, 'http://localhost:5173', 'http://127.0.0.1:5173'],
-    emailAndPassword: {
-      enabled: true,
-      minPasswordLength: 8,
-    },
-    user: {
-      additionalFields: {
-        role: {
-          type: 'string',
-          defaultValue: 'customer',
-          input: false,
-        },
-        telegramChatId: {
-          type: 'string',
-          required: false,
-        },
-      },
-    },
-    plugins: [username()],
-    advanced: {
-      useSecureCookies: isProd,
-    },
-  });
-}
+/** Khác tên với cookie của trung tâm, vì trung tâm nằm ở /id của cùng tên miền. */
+export const SESSION_COOKIE = 'td_shop_session';
+/** Khóa tài khoản hoặc đổi mật khẩu ở trung tâm có hiệu lực ở web này chậm nhất sau khoảng này và một lần gọi. */
+const HUB_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
-function normalizeUser(raw: Record<string, unknown>): SessionUser {
-  const role: UserRole = raw.role === 'admin' ? 'admin' : 'customer';
-  return {
-    id: String(raw.id),
-    name: String(raw.name ?? ''),
-    email: String(raw.email ?? ''),
-    username: typeof raw.username === 'string' ? raw.username : null,
-    displayUsername: typeof raw.displayUsername === 'string' ? raw.displayUsername : null,
-    role,
-    telegramChatId: typeof raw.telegramChatId === 'string' ? raw.telegramChatId : null,
-  };
+/** Hỏi lại hồ sơ ở trung tâm; trung tâm không trả lời thì giữ nguyên phiên và lần sau hỏi tiếp. */
+async function refreshFromHub(env: Env, user: UserRow, nowMs: number): Promise<void> {
+  try {
+    if (await claimHubCheck(env.DB, user, nowMs)) {
+      await saveHubProfile(env.DB, await fetchHubProfile(env, user.id), nowMs);
+    }
+  } catch (error) {
+    console.warn('Cannot refresh user from the hub', {
+      userId: user.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /**
  * Middleware phân giải phiên đăng nhập hiện tại từ cookie cho mọi request API.
  */
 export async function attachSession(c: Context<AppEnv>, next: Next): Promise<void> {
-  try {
-    const auth = createAuth(c.env);
-    const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    if (session?.user) {
-      c.set('user', normalizeUser(session.user as unknown as Record<string, unknown>));
-      c.set('sessionId', session.session.id);
-    } else {
-      c.set('user', null);
-      c.set('sessionId', null);
-    }
-  } catch (error) {
-    console.warn('Session resolution failed', { error: error instanceof Error ? error.message : String(error) });
-    c.set('user', null);
-    c.set('sessionId', null);
+  const token = getCookie(c, SESSION_COOKIE);
+  const nowMs = Date.now();
+  const row = token ? await findSessionUser(c.env.DB, token, nowMs) : null;
+  if (row && isHubReady(c.env) && nowMs - row.hubCheckedAt >= HUB_CHECK_INTERVAL_MS) {
+    c.executionCtx.waitUntil(refreshFromHub(c.env, row, nowMs));
   }
+  c.set(
+    'user',
+    row && {
+      id: row.id,
+      name: row.name,
+      username: row.username,
+      role: row.role,
+      telegramChatId: row.telegramChatId,
+    },
+  );
   await next();
 }
 

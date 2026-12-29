@@ -5,7 +5,7 @@ import { ORDER_STATUS_LABELS, formatDateTime, formatVnd } from '../../lib/format
 interface AdminOrderRow {
   id: string;
   orderCode: string;
-  userEmail: string;
+  userUsername: string;
   status: string;
   paymentMethod: string;
   paymentStatus: string;
@@ -115,7 +115,7 @@ export function AdminOrders() {
                   <div className="font-mono-num font-semibold text-[#0F172A]">{o.orderCode}</div>
                   <div className="text-xs text-[#526075]">{formatDateTime(o.createdAt)}</div>
                 </td>
-                <td className="px-4 py-3 text-xs text-[#334155]">{o.userEmail}</td>
+                <td className="px-4 py-3 text-xs text-[#334155]">{o.userUsername}</td>
                 <td className="px-4 py-3 text-xs">{ORDER_STATUS_LABELS[o.status] ?? o.status}</td>
                 <td className="px-4 py-3 text-right font-mono-num">{formatVnd(o.totalVnd)}</td>
                 <td className="px-4 py-3 text-right font-mono-num text-[#526075]">{formatVnd(o.costTotalVnd)}</td>

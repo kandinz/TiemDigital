@@ -71,6 +71,14 @@ export function OrderDetailPage({ orderId }: { orderId: string }) {
     void loadOrder();
   }, [loadOrder]);
 
+  // Đơn trả bằng chuyển khoản được giao ở lượt cron kế tiếp, chậm nhất khoảng một phút sau khi nhận tiền.
+  const delivering = order?.status === 'preparing';
+  useEffect(() => {
+    if (!delivering) return;
+    const poll = window.setInterval(() => void loadOrder(), 10_000);
+    return () => window.clearInterval(poll);
+  }, [delivering, loadOrder]);
+
   const handleCopy = async (id: string, value: string) => {
     await navigator.clipboard.writeText(value);
     setCopiedId(id);

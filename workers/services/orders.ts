@@ -3,7 +3,14 @@ import { createDisplayCode, createId } from '../lib/ids.ts';
 import { decryptSecret } from '../lib/crypto.ts';
 import { calculateWarrantyExpiresAt, computeRemainingWarrantyDays } from '../lib/warranty.ts';
 import { sendAdminTelegramAlert } from './notifications.ts';
-import { createPaymentIntent, type PaymentIntentRow } from './payments.ts';
+import {
+  PaymentRefusedError,
+  releasePayment,
+  reservePayment,
+  savePaymentIntent,
+  type PaymentIntentRow,
+  type ReservedPayment,
+} from './payments.ts';
 import { purchaseFromOffers } from './suppliers.ts';
 import { debitWalletAtomic } from './wallet.ts';
 
@@ -59,7 +66,7 @@ export interface DeliveredItemRow {
 export interface CreateOrderResult {
   ok: boolean;
   error?: string;
-  statusCode?: 400 | 402 | 404 | 409;
+  statusCode?: 400 | 402 | 403 | 404 | 409 | 503;
   order?: OrderRow;
   paymentIntent?: PaymentIntentRow | null;
   replayed?: boolean;
@@ -316,6 +323,28 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
 }
 
 /**
+ * Giao các đơn vừa nhận được chuyển khoản. Chạy trong cron chứ không ngay lúc nhận tin báo tiền, vì việc mua từ NCC có thể
+ * lâu hơn 30 giây mà Cloudflare cho phép sau khi trả lời một request.
+ */
+export async function fulfillPaidOrders(env: Env): Promise<void> {
+  // Hạ cờ ngay lúc lấy ra, nên hai lượt cron chồng nhau không giao cùng một đơn hai lần.
+  const due = await env.DB.prepare(
+    `UPDATE orders SET fulfillment_due = 0
+     WHERE id IN (SELECT id FROM orders WHERE fulfillment_due = 1 ORDER BY paid_at LIMIT 10)
+     RETURNING id, order_code`,
+  ).all<{ id: string; order_code: string }>();
+  for (const order of due.results) {
+    try {
+      await fulfillOrder(env, order.id);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error('Paid order was not delivered', { orderId: order.id, error: detail });
+      await sendAdminTelegramAlert(env, `[ORDER] Đơn ${order.order_code} đã nhận tiền nhưng giao hàng lỗi: ${detail}`);
+    }
+  }
+}
+
+/**
  * Tạo đơn hàng mới an toàn, idempotent theo (user_id, idempotency_key) và chụp lại giá + điều khoản bảo hành.
  */
 export async function createOrder(
@@ -418,7 +447,8 @@ export async function createOrder(
   const orderId = createId('ord');
   const orderCode = createDisplayCode('TD');
 
-  // Bước 3: Nếu trả bằng ví, trừ tiền ví nguyên tử trước khi kích hoạt giao hàng.
+  // Bước 3: Trả bằng ví thì trừ tiền trước khi giao hàng; chuyển khoản thì giữ số tiền trước khi lưu đơn.
+  let reserved: ReservedPayment | null = null;
   if (params.paymentMethod === 'wallet') {
     const debit = await debitWalletAtomic(db, {
       userId: params.userId,
@@ -441,6 +471,15 @@ export async function createOrder(
       if (replayOrder) {
         return { ok: true, order: replayOrder, paymentIntent: null, replayed: true };
       }
+    }
+  } else {
+    try {
+      reserved = await reservePayment(env, { id: orderCode, userId: params.userId, originalVnd: totalVnd });
+    } catch (error) {
+      if (error instanceof PaymentRefusedError) {
+        return { ok: false, error: error.message, statusCode: error.statusCode };
+      }
+      throw error;
     }
   }
 
@@ -468,6 +507,9 @@ export async function createOrder(
       )
       .run();
   } catch {
+    if (reserved) {
+      await releasePayment(env, reserved);
+    }
     const replayOrder = await db
       .prepare('SELECT * FROM orders WHERE user_id = ?1 AND idempotency_key = ?2')
       .bind(params.userId, params.idempotencyKey)
@@ -507,17 +549,10 @@ export async function createOrder(
 
   // Bước 5: Kích hoạt giao hàng ngay với thanh toán ví, hoặc tạo mã VietQR Nam A Bank.
   let paymentIntent: PaymentIntentRow | null = null;
-  if (params.paymentMethod === 'wallet') {
-    await fulfillOrder(env, orderId, nowMs);
+  if (reserved) {
+    paymentIntent = await savePaymentIntent(db, reserved, { kind: 'order', orderId, nowMs });
   } else {
-    paymentIntent = await createPaymentIntent(db, {
-      kind: 'order',
-      userId: params.userId,
-      orderId,
-      originalVnd: totalVnd,
-      addInfo: orderCode,
-      nowMs,
-    });
+    await fulfillOrder(env, orderId, nowMs);
   }
 
   const finalOrder = await db

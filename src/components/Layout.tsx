@@ -20,13 +20,12 @@ import { Link, useRouter } from '../lib/router.tsx';
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, walletBalanceVnd, signOut } = useAuth();
   const { totalCount } = useCart();
-  const { path, navigate } = useRouter();
+  const { path } = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleSignOut = async () => {
-    await signOut();
     setMobileOpen(false);
-    navigate('/');
+    await signOut();
   };
 
   const navLinkClass = (active: boolean) =>

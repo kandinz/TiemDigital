@@ -1,7 +1,6 @@
 # Copy to .dev.vars for local wrangler dev (never commit .dev.vars)
-BETTER_AUTH_SECRET=replace-with-at-least-32-random-chars-secret
+# Same value as SHOP_SECRET of the hub (apps/hub in the TiemDigitalFlow repo), at least 32 characters
+HUB_SECRET=
 DELIVERY_KEY=replace-with-strong-encryption-key-for-aes-256-gcm
-TURNSTILE_SECRET=
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_ADMIN_CHAT_ID=
-SEPAY_WEBHOOK_SECRET=

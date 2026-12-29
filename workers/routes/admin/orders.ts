@@ -13,7 +13,7 @@ adminOrderRoutes.get('/', async (c) => {
   const status = c.req.query('status')?.trim();
   const rows = status
     ? await c.env.DB.prepare(
-        `SELECT o.*, u.email AS user_email, u.username AS user_username
+        `SELECT o.*, u.username AS user_username
          FROM orders o
          JOIN user u ON u.id = o.user_id
          WHERE o.status = ?1
@@ -23,7 +23,7 @@ adminOrderRoutes.get('/', async (c) => {
         .bind(status)
         .all()
     : await c.env.DB.prepare(
-        `SELECT o.*, u.email AS user_email, u.username AS user_username
+        `SELECT o.*, u.username AS user_username
          FROM orders o
          JOIN user u ON u.id = o.user_id
          ORDER BY o.created_at DESC
@@ -35,7 +35,6 @@ adminOrderRoutes.get('/', async (c) => {
       id: r.id,
       orderCode: r.order_code,
       userId: r.user_id,
-      userEmail: r.user_email,
       userUsername: r.user_username,
       status: r.status,
       paymentMethod: r.payment_method,
@@ -53,7 +52,7 @@ adminOrderRoutes.get('/', async (c) => {
 adminOrderRoutes.get('/:id', async (c) => {
   const id = c.req.param('id');
   const order = await c.env.DB.prepare(
-    `SELECT o.*, u.email AS user_email, u.name AS user_name, u.username AS user_username
+    `SELECT o.*, u.name AS user_name, u.username AS user_username
      FROM orders o
      JOIN user u ON u.id = o.user_id
      WHERE o.id = ?1`,
@@ -86,7 +85,6 @@ adminOrderRoutes.get('/:id', async (c) => {
     order: {
       id: order.id,
       orderCode: order.order_code,
-      userEmail: order.user_email,
       userName: order.user_name,
       userUsername: order.user_username,
       status: order.status,

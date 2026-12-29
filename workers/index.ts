@@ -16,12 +16,10 @@ import { adminTicketRoutes } from './routes/admin/tickets.ts';
 import { adminPaymentRoutes } from './routes/admin/payments.ts';
 import { adminSupplierRoutes } from './routes/admin/suppliers.ts';
 import { adminFinanceRoutes } from './routes/admin/finance.ts';
+import { hubRoutes } from './routes/hub.ts';
 import { fulfillOrder } from './services/orders.ts';
-import { createGmailNamABankProvider } from './payments/gmailProvider.ts';
-import { registerPaymentMailProvider } from './payments/provider.ts';
 import { registerBuiltinAdapters } from './suppliers/adapters/builtin.ts';
 
-registerPaymentMailProvider(createGmailNamABankProvider());
 registerBuiltinAdapters();
 
 export const app = new Hono<AppEnv>();
@@ -42,6 +40,7 @@ app.get('/api/health', (c) => {
 });
 
 app.route('/api', authRoutes);
+app.route('/api/hub', hubRoutes);
 app.route('/api/catalog', catalogRoutes);
 app.route('/api/wallet', walletRoutes);
 app.route('/api/orders', orderRoutes);
@@ -74,7 +73,7 @@ app.all('*', async (c) => {
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(handleScheduledCron(env, event.cron));
+    ctx.waitUntil(handleScheduledCron(env, event.cron, event.scheduledTime));
   },
   async queue(batch: MessageBatch<{ type: string; orderId?: string }>, env: Env) {
     for (const message of batch.messages) {

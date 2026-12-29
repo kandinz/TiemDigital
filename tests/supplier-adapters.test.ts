@@ -66,7 +66,7 @@ describe('18 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
   it('immediately escalates chodaumoi timeout to escalated_ticket because it has no history API', async () => {
     const ctx = createTestContext();
     registerBuiltinAdapters();
-    await ctx.seedUser({ id: 'u1', email: 'u1@test.com', username: 'u1' });
+    await ctx.seedUser({ id: 'u1', username: 'u1' });
     await creditWalletAtomic(ctx.env.DB, {
       userId: 'u1',
       amountVnd: 100_000,
@@ -114,7 +114,7 @@ describe('18 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
   it('pollPendingSupplierPurchases finishes processing order and updates parent order status to delivered', async () => {
     const ctx = createTestContext();
     registerBuiltinAdapters();
-    await ctx.seedUser({ id: 'u1', email: 'u1@test.com', username: 'u1' });
+    await ctx.seedUser({ id: 'u1', username: 'u1' });
     await creditWalletAtomic(ctx.env.DB, {
       userId: 'u1',
       amountVnd: 100_000,

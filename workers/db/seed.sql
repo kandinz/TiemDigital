@@ -3,7 +3,6 @@ INSERT OR IGNORE INTO system_settings (key, value_json, is_encrypted, updated_at
   ('pricing.default_margin_pct', '15', 0, 1766700000000),
   ('wallet.min_topup_vnd', '10000', 0, 1766700000000),
   ('wallet.max_topup_vnd', '5000000', 0, 1766700000000),
-  ('payment.sepay_fallback_enabled', 'false', 0, 1766700000000),
   ('payment.namabank_public', '{"bankCode":"970428","bankName":"Nam A Bank","accountNumber":"0000000000","accountName":"CHU TAI KHOAN SHOP","expectedSenderDomains":["namabank.com.vn"],"lastFourDigits":"0000"}', 0, 1766700000000);
 
 INSERT OR IGNORE INTO categories (id, slug, name, description, default_margin_pct, sort_order, is_active, created_at, updated_at) VALUES

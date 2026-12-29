@@ -1,13 +1,14 @@
 import type { Env } from '../../workers/types.ts';
 import { setAlertTransport } from '../../workers/services/notifications.ts';
 import { clearSupplierAdapters } from '../../workers/suppliers/registry.ts';
+import { HUB_SECRET, HUB_URL } from './fakeHub.ts';
 import { createMockD1 } from './mockD1.ts';
 import { createMockKV } from './mockKV.ts';
 
 export interface TestContext {
   env: Env;
   alerts: string[];
-  seedUser: (opts: { id: string; email: string; username: string; role?: 'customer' | 'admin'; name?: string }) => Promise<void>;
+  seedUser: (opts: { id: string; username: string; role?: 'customer' | 'admin'; name?: string }) => Promise<void>;
   seedSupplier: (opts: {
     id: string;
     code: string;
@@ -39,22 +40,22 @@ export function createTestContext(): TestContext {
     TICKET_MEDIA: kv,
     ENVIRONMENT: 'test',
     APP_ORIGIN: 'http://localhost:8787',
-    BETTER_AUTH_SECRET: 'test-better-auth-secret-at-least-32-characters-long',
     DELIVERY_KEY: 'test-delivery-key-at-least-32-characters-long',
-    SEPAY_WEBHOOK_SECRET: 'test-sepay-secret',
+    HUB_URL,
+    HUB_SECRET,
   };
 
   return {
     env,
     alerts,
-    async seedUser({ id, email, username, role = 'customer', name = username }) {
+    async seedUser({ id, username, role = 'customer', name = username }) {
       const now = Date.now();
       await d1
         .prepare(
-          `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, username, displayUsername, role)
-           VALUES (?1, ?2, ?3, 1, ?4, ?4, ?5, ?5, ?6)`,
+          `INSERT INTO user (id, name, email, createdAt, updatedAt, username, role, hubAuthVersion, hubCheckedAt)
+           VALUES (?1, ?2, ?1, ?3, ?3, ?4, ?5, 1, ?3)`,
         )
-        .bind(id, name, email, now, username, role)
+        .bind(id, name, now, username, role)
         .run();
       await d1
         .prepare('INSERT INTO wallets (user_id, balance_vnd, created_at, updated_at) VALUES (?1, 0, ?2, ?2)')

@@ -44,6 +44,11 @@ class MockD1PreparedStatement {
   }
 
   async all<T = unknown>(): Promise<D1Result<T>> {
+    return this.execute<T>();
+  }
+
+  /** Chạy ngay, để `batch` không nhường lượt cho câu lệnh khác giữa giao dịch, giống D1 thật. */
+  execute<T = unknown>(): D1Result<T> {
     const stmt = this.db.prepare(this.sql);
     const bound = this.params.map(normalizeParam);
     const isSelectLike = /^\s*(SELECT|PRAGMA|WITH)/i.test(this.sql) || /\bRETURNING\b/i.test(this.sql);
@@ -100,10 +105,7 @@ export function createMockD1(): { d1: D1Database; rawDb: DatabaseSync } {
     async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
       rawDb.exec('BEGIN');
       try {
-        const results: D1Result<T>[] = [];
-        for (const stmt of statements) {
-          results.push(await stmt.all<T>());
-        }
+        const results = statements.map((stmt) => (stmt as unknown as MockD1PreparedStatement).execute<T>());
         rawDb.exec('COMMIT');
         return results;
       } catch (error) {

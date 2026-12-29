@@ -7,7 +7,7 @@ import { encryptSecret } from '../workers/lib/crypto.ts';
 describe('Wallet & Immutable Ledger', () => {
   it('double-click concurrent wallet checkout creates 1 order and debits once', async () => {
     const ctx = createTestContext();
-    await ctx.seedUser({ id: 'u1', email: 'u1@test.com', username: 'user1' });
+    await ctx.seedUser({ id: 'u1', username: 'user1' });
     await creditWalletAtomic(ctx.env.DB, {
       userId: 'u1',
       amountVnd: 500_000,
@@ -53,7 +53,7 @@ describe('Wallet & Immutable Ledger', () => {
 
   it('two concurrent distinct orders when balance only covers one lets exactly one succeed and never goes negative', async () => {
     const ctx = createTestContext();
-    await ctx.seedUser({ id: 'u2', email: 'u2@test.com', username: 'user2' });
+    await ctx.seedUser({ id: 'u2', username: 'user2' });
     await creditWalletAtomic(ctx.env.DB, {
       userId: 'u2',
       amountVnd: 350_000,
@@ -87,7 +87,7 @@ describe('Wallet & Immutable Ledger', () => {
 
   it('enforces strict wallet_ledger immutability via SQLite triggers and passes reconciliation', async () => {
     const ctx = createTestContext();
-    await ctx.seedUser({ id: 'u3', email: 'u3@test.com', username: 'user3' });
+    await ctx.seedUser({ id: 'u3', username: 'user3' });
     const res = await creditWalletAtomic(ctx.env.DB, {
       userId: 'u3',
       amountVnd: 100_000,

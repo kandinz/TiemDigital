@@ -1,14 +1,15 @@
 -- Tiem Digital v2 - Clean Cloudflare D1 Schema (SQLite)
--- All monetary amounts are integer VND. Timestamps are Unix epoch milliseconds unless specified (Better Auth tables store ISO/epoch natively as supported by SQLite adapter).
+-- All monetary amounts are integer VND. Timestamps are Unix epoch milliseconds.
 
 PRAGMA foreign_keys = ON;
 
 -- ---------------------------------------------------------------------------
--- 1. Better Auth tables (user, session, account, verification)
+-- 1. Users and sessions. Passwords, bans and roles live in the shared hub; this is a copy keyed by the same id.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS user (
   id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL,
+  -- The hub has no email. The column stays because the live table requires it, and always equals id.
   email TEXT NOT NULL UNIQUE,
   emailVerified INTEGER NOT NULL DEFAULT 0,
   image TEXT,
@@ -17,7 +18,10 @@ CREATE TABLE IF NOT EXISTS user (
   username TEXT UNIQUE,
   displayUsername TEXT,
   role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin')),
-  telegramChatId TEXT
+  telegramChatId TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'banned')),
+  hubAuthVersion INTEGER NOT NULL DEFAULT 0,
+  hubCheckedAt INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS session (
@@ -32,33 +36,6 @@ CREATE TABLE IF NOT EXISTS session (
 );
 CREATE INDEX IF NOT EXISTS idx_session_user_id ON session(userId);
 CREATE INDEX IF NOT EXISTS idx_session_token ON session(token);
-
-CREATE TABLE IF NOT EXISTS account (
-  id TEXT PRIMARY KEY NOT NULL,
-  accountId TEXT NOT NULL,
-  providerId TEXT NOT NULL,
-  userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
-  accessToken TEXT,
-  refreshToken TEXT,
-  idToken TEXT,
-  accessTokenExpiresAt INTEGER,
-  refreshTokenExpiresAt INTEGER,
-  scope TEXT,
-  password TEXT,
-  createdAt INTEGER NOT NULL,
-  updatedAt INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_account_user_id ON account(userId);
-
-CREATE TABLE IF NOT EXISTS verification (
-  id TEXT PRIMARY KEY NOT NULL,
-  identifier TEXT NOT NULL,
-  value TEXT NOT NULL,
-  expiresAt INTEGER NOT NULL,
-  createdAt INTEGER,
-  updatedAt INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_verification_identifier ON verification(identifier);
 
 -- ---------------------------------------------------------------------------
 -- 2. Wallets & immutable ledger
@@ -218,6 +195,8 @@ CREATE TABLE IF NOT EXISTS orders (
   delivered_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
+  -- 1 from the moment a bank transfer pays the order until the cron starts delivering it.
+  fulfillment_due INTEGER NOT NULL DEFAULT 0 CHECK (fulfillment_due IN (0, 1)),
   UNIQUE(user_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id, created_at DESC);
@@ -316,7 +295,6 @@ CREATE TABLE IF NOT EXISTS payment_intents (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_payment_intents_active_amount ON payment_intents(payable_vnd, reservation_until, status);
 CREATE INDEX IF NOT EXISTS idx_payment_intents_user ON payment_intents(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_payment_intents_order ON payment_intents(order_id);
 
@@ -345,6 +323,8 @@ CREATE TABLE IF NOT EXISTS bank_inbox (
   received_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_bank_inbox_status ON bank_inbox(match_status, received_at DESC);
+-- One transfer pays an intent; any other transfer goes to the wallet.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bank_inbox_one_per_intent ON bank_inbox(matched_intent_id) WHERE matched_intent_id IS NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- 6. Unified Ticket-First system (Warranty, Fulfillment, Payment, Support)

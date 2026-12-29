@@ -12,7 +12,7 @@ import { encryptSecret } from '../lib/crypto.ts';
 import { isWarrantyEligible } from '../lib/warranty.ts';
 import { recordAuditLog } from './audit.ts';
 import { sendAdminTelegramAlert } from './notifications.ts';
-import { fulfillOrder, type DeliveredItemRow, type OrderItemRow } from './orders.ts';
+import type { DeliveredItemRow, OrderItemRow } from './orders.ts';
 import { creditWalletAtomic } from './wallet.ts';
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -283,7 +283,6 @@ export interface ResolveTicketInput {
   resolutionNote: string;
   replacementPayloads?: string[];
   creditVnd?: number;
-  assignTarget?: { kind: 'order'; orderId: string } | { kind: 'wallet'; userId: string };
   supplierClaimStatus?: SupplierClaimStatus;
   supplierRecoveredVnd?: number;
   nowMs?: number;
@@ -299,7 +298,7 @@ export interface ResolveTicketResult {
 }
 
 /**
- * Xử lý đóng ticket nguyên tử của admin (đổi hàng giữ nguyên hạn bảo hành, giao tay, gán thanh toán,
+ * Xử lý đóng ticket nguyên tử của admin (đổi hàng giữ nguyên hạn bảo hành, giao tay,
  * cộng ví thủ công 1 lần duy nhất hoặc từ chối có lý do).
  * Chống 2 admin xử lý/cộng tiền đồng thời bằng conditional UPDATE và resolution_idempotency_key.
  */
@@ -326,7 +325,7 @@ export async function resolveTicket(
   }
 
   if (input.action === 'manual_wallet_credit') {
-    if (!existing.user_id && !input.assignTarget) {
+    if (!existing.user_id) {
       return { ok: false, error: 'Target user is required for manual wallet credit', statusCode: 400 };
     }
     if (!Number.isInteger(input.creditVnd) || (input.creditVnd ?? 0) <= 0) {
@@ -521,10 +520,8 @@ export async function resolveTicket(
         .run();
     }
   } else if (input.action === 'manual_wallet_credit') {
-    const targetUserId =
-      input.assignTarget?.kind === 'wallet' ? input.assignTarget.userId : existing.user_id!;
     const credit = await creditWalletAtomic(db, {
-      userId: targetUserId,
+      userId: existing.user_id!,
       amountVnd: input.creditVnd!,
       entryType: 'admin_credit',
       referenceType: 'ticket',
@@ -535,50 +532,6 @@ export async function resolveTicket(
       nowMs,
     });
     creditedVnd = credit.replayed ? 0 : input.creditVnd!;
-  } else if (input.action === 'assign_payment' && existing.bank_inbox_id && input.assignTarget) {
-    const inbox = await db
-      .prepare('SELECT * FROM bank_inbox WHERE id = ?1')
-      .bind(existing.bank_inbox_id)
-      .first<{ id: string; amount_vnd: number }>();
-
-    if (inbox) {
-      await db
-        .prepare(
-          `UPDATE bank_inbox
-           SET match_status = 'manually_assigned', assigned_by = ?1, assigned_note = ?2
-           WHERE id = ?3`,
-        )
-        .bind(input.adminId, note, inbox.id)
-        .run();
-
-      if (input.assignTarget.kind === 'wallet') {
-        await creditWalletAtomic(db, {
-          userId: input.assignTarget.userId,
-          amountVnd: inbox.amount_vnd,
-          entryType: 'admin_credit',
-          referenceType: 'bank_inbox',
-          referenceId: inbox.id,
-          idempotencyKey: `inbox_assign_${inbox.id}`,
-          note: `Manual bank transfer assignment (${existing.ticket_code}): ${note}`,
-          createdBy: input.adminId,
-          nowMs,
-        });
-        creditedVnd = inbox.amount_vnd;
-      } else {
-        await db
-          .prepare(
-            `UPDATE orders
-             SET payment_status = 'paid',
-                 status = CASE WHEN status = 'pending_payment' THEN 'preparing' ELSE status END,
-                 paid_at = COALESCE(paid_at, ?1),
-                 updated_at = ?1
-             WHERE id = ?2`,
-          )
-          .bind(nowMs, input.assignTarget.orderId)
-          .run();
-        await fulfillOrder(env, input.assignTarget.orderId, nowMs);
-      }
-    }
   }
 
   await db

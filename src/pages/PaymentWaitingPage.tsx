@@ -81,7 +81,7 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
   }
 
   const remainingMs = Math.max(0, intent.expiresAt - nowMs);
-  const expired = remainingMs === 0 || intent.status === 'expired' || intent.status === 'late_ticketed';
+  const expired = remainingMs === 0 || intent.status === 'expired';
   const progressPct = Math.min(100, (remainingMs / (15 * 60 * 1000)) * 100);
 
   return (
@@ -130,9 +130,11 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
             <div className="rounded-lg bg-[#EAF5F1] border border-[#B6DFD1] p-3.5">
               <div className="flex items-center justify-between text-xs text-[#0B6E4F]">
                 <span>Số tiền cần chuyển</span>
-                <span className="rounded bg-white px-1.5 py-0.5 font-mono-num font-semibold">
-                  −{intent.discountVnd}₫
-                </span>
+                {intent.discountVnd > 0 && (
+                  <span className="rounded bg-white px-1.5 py-0.5 font-mono-num font-semibold">
+                    −{intent.discountVnd}₫
+                  </span>
+                )}
               </div>
               <div className="mt-1 flex items-center justify-between gap-2">
                 <span className="font-mono-num text-2xl font-bold text-[#0F172A]">
@@ -149,7 +151,7 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
               </div>
               {intent.kind === 'wallet_topup' && (
                 <p className="mt-1 text-xs text-[#1E3A2F]">
-                  Khi khớp đúng hạn, ví sẽ được cộng đủ <strong className="font-mono-num">{formatVnd(intent.originalVnd)}</strong>.
+                  Khi khớp đúng hạn, ví sẽ được cộng đủ <strong className="font-mono-num">{formatVnd(Math.max(intent.originalVnd, intent.payableVnd))}</strong>.
                 </p>
               )}
             </div>
@@ -184,7 +186,7 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
               </div>
             ) : expired ? (
               <div className="rounded-lg border border-[#F6D7A8] bg-[#FEF4E6] p-3 text-xs text-[#9A5104]">
-                Phiếu đã quá 15 phút. Nếu bạn lỡ chuyển tiền sau thời hạn này, hệ thống sẽ giữ chỗ 60 phút và tự mở ticket để admin kiểm tra, không tự giao đơn theo giá cũ.
+                Phiếu đã quá 15 phút, vui lòng không chuyển nữa. Nếu bạn đã chuyển đúng hạn, hãy đợi thêm vài phút để ngân hàng báo tiền. Tiền chuyển sau hạn sẽ được admin kiểm tra rồi mới cộng cho bạn.
               </div>
             ) : (
               <p className="text-xs text-[#526075]">

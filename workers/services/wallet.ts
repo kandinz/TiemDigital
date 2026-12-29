@@ -201,6 +201,49 @@ export async function debitWalletAtomic(
   };
 }
 
+/** Các câu lệnh cộng tiền ví để chạy chung một batch với việc khác; trùng `idempotencyKey` thì cả batch bị hủy. */
+export function walletCreditStatements(
+  db: D1Database,
+  params: {
+    userId: string;
+    amountVnd: number;
+    entryType: 'topup' | 'topup_promo';
+    referenceType: string;
+    referenceId: string;
+    idempotencyKey: string;
+    note: string;
+    nowMs: number;
+  },
+): D1PreparedStatement[] {
+  const { userId, amountVnd, nowMs } = params;
+  return [
+    db
+      .prepare('INSERT OR IGNORE INTO wallets (user_id, balance_vnd, created_at, updated_at) VALUES (?1, 0, ?2, ?2)')
+      .bind(userId, nowMs),
+    db
+      .prepare('UPDATE wallets SET balance_vnd = balance_vnd + ?1, updated_at = ?2 WHERE user_id = ?3')
+      .bind(amountVnd, nowMs, userId),
+    db
+      .prepare(
+        `INSERT INTO wallet_ledger (
+          id, user_id, entry_type, amount_vnd, balance_after_vnd,
+          reference_type, reference_id, idempotency_key, note, created_at
+        ) SELECT ?1, user_id, ?2, ?3, balance_vnd, ?4, ?5, ?6, ?7, ?8 FROM wallets WHERE user_id = ?9`,
+      )
+      .bind(
+        createId('led'),
+        params.entryType,
+        amountVnd,
+        params.referenceType,
+        params.referenceId,
+        params.idempotencyKey,
+        params.note,
+        nowMs,
+        userId,
+      ),
+  ];
+}
+
 /**
  * Cộng tiền ví nguyên tử và idempotent (chỉ cộng tối đa 1 lần cho mỗi idempotencyKey).
  * Chỉ sử dụng cho nạp ví hợp lệ hoặc thao tác cộng thủ công của admin có lý do rõ ràng.

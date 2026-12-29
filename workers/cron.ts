@@ -1,63 +1,42 @@
 import type { Env } from './types.ts';
-import { getNamABankPublicConfig, getNamABankSecretConfig } from './lib/settings.ts';
-import { getPaymentMailProvider } from './payments/provider.ts';
 import { sendAdminTelegramAlert } from './services/notifications.ts';
-import { fulfillOrder } from './services/orders.ts';
-import { expireOverduePaymentIntents, processIncomingBankEmail } from './services/payments.ts';
+import { fulfillPaidOrders } from './services/orders.ts';
+import { expireOverduePaymentIntents } from './services/payments.ts';
 import { pollPendingSupplierPurchases, syncActiveSupplierPrices } from './services/suppliers.ts';
+import { deleteExpiredSessions } from './services/users.ts';
 import { reconcileWallets } from './services/wallet.ts';
 
-/**
- * Định tuyến 3 lịch cron độc lập:
- * - Mỗi phút (* * * * *): đọc Gmail Nam A Bank, hết hạn phiếu quá 15 phút, dò đơn NCC đang xử lý.
- * - Mỗi 15 phút (*\/15 * * * *): đồng bộ giá vốn NCC cho sản phẩm đang bán.
- * - Mỗi ngày 02:00 UTC (0 2 * * *): đối soát sổ cái ví.
- */
-export async function handleScheduledCron(env: Env, cronExpr: string): Promise<void> {
-  if (cronExpr === '0 2 * * *') {
-    const report = await reconcileWallets(env.DB);
-    if (!report.ok) {
-      await sendAdminTelegramAlert(
-        env,
-        `[CRITICAL] Daily wallet reconciliation failed: mismatches=${report.mismatches.length}, negatives=${report.negativeWallets}`,
-      );
-    }
-    return;
-  }
+const DAILY_JOB_UTC_HOUR = 2;
 
+/** Mỗi ngày một lần: đối soát sổ cái ví và dọn phiên hết hạn. */
+async function runDailyJobs(env: Env, nowMs: number): Promise<void> {
+  await deleteExpiredSessions(env.DB, nowMs);
+  const report = await reconcileWallets(env.DB);
+  if (!report.ok) {
+    await sendAdminTelegramAlert(
+      env,
+      `[CRITICAL] Daily wallet reconciliation failed: mismatches=${report.mismatches.length}, negatives=${report.negativeWallets}`,
+    );
+  }
+}
+
+/**
+ * Định tuyến 2 lịch cron:
+ * - Mỗi phút (* * * * *): giao các đơn vừa nhận tiền, hết hạn phiếu quá 15 phút, dò đơn NCC đang xử lý.
+ * - Mỗi 15 phút (*\/15 * * * *): đồng bộ giá vốn NCC; lượt 02:00 UTC làm thêm việc hằng ngày, vì tài khoản Cloudflare
+ *   miễn phí chỉ có 5 lịch cho mọi Worker nên không dành riêng một lịch cho nó.
+ */
+export async function handleScheduledCron(env: Env, cronExpr: string, scheduledMs: number): Promise<void> {
   if (cronExpr === '*/15 * * * *') {
+    const scheduled = new Date(scheduledMs);
+    if (scheduled.getUTCHours() === DAILY_JOB_UTC_HOUR && scheduled.getUTCMinutes() === 0) {
+      await runDailyJobs(env, scheduledMs);
+    }
     await syncActiveSupplierPrices(env);
     return;
   }
 
+  await fulfillPaidOrders(env);
   await expireOverduePaymentIntents(env.DB);
-
-  const mailProvider = getPaymentMailProvider();
-  if (mailProvider) {
-    try {
-      const [publicConfig, secretConfig] = await Promise.all([
-        getNamABankPublicConfig(env.DB),
-        getNamABankSecretConfig(env.DB, env.DELIVERY_KEY),
-      ]);
-      if (secretConfig) {
-        const messages = await mailProvider.fetchRecentMessages(publicConfig, secretConfig);
-        for (const msg of messages) {
-          await processIncomingBankEmail(env, msg, {
-            onOrderPaid: async (orderId) => {
-              await fulfillOrder(env, orderId);
-            },
-          });
-        }
-      }
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      console.error('Gmail polling cron failed', { error: detail });
-      await sendAdminTelegramAlert(
-        env,
-        `[PAYMENT] Gmail polling failed: ${detail}. Consider checking App Password or enabling SePay fallback.`,
-      );
-    }
-  }
-
   await pollPendingSupplierPurchases(env);
 }

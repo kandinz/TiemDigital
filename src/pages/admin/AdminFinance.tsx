@@ -4,14 +4,13 @@ import { LEDGER_TYPE_LABELS, formatDateTime, formatVnd } from '../../lib/format.
 
 interface AdminUserRow {
   id: string;
-  email: string;
-  username: string | null;
+  username: string;
   balance_vnd: number;
 }
 
 interface AdminLedgerRow {
   id: string;
-  userEmail: string;
+  userUsername: string;
   entryType: string;
   amountVnd: number;
   balanceAfterVnd: number;
@@ -91,7 +90,7 @@ export function AdminFinance() {
       <form onSubmit={handleAdjust} className="card-surface p-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <select value={userId} onChange={(e) => setUserId(e.target.value)} className="input-field">
           {users.map((u) => (
-            <option key={u.id} value={u.id}>{u.email} ({formatVnd(u.balance_vnd)})</option>
+            <option key={u.id} value={u.id}>{u.username} ({formatVnd(u.balance_vnd)})</option>
           ))}
         </select>
         <select value={direction} onChange={(e) => setDirection(e.target.value as 'credit' | 'debit')} className="input-field">
@@ -120,7 +119,7 @@ export function AdminFinance() {
             {entries.map((entry) => (
               <tr key={entry.id}>
                 <td className="px-4 py-3 text-xs text-[#526075]">{formatDateTime(entry.createdAt)}</td>
-                <td className="px-4 py-3 text-xs">{entry.userEmail}</td>
+                <td className="px-4 py-3 text-xs">{entry.userUsername}</td>
                 <td className="px-4 py-3 text-xs">{LEDGER_TYPE_LABELS[entry.entryType] ?? entry.entryType}</td>
                 <td className={`px-4 py-3 text-right font-mono-num font-semibold ${entry.amountVnd > 0 ? 'text-[#0B6E4F]' : 'text-[#9B1C1C]'}`}>
                   {entry.amountVnd > 0 ? '+' : ''}{formatVnd(entry.amountVnd)}

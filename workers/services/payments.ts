@@ -1,17 +1,11 @@
 import type { Env, PaymentIntentKind, PaymentIntentStatus } from '../types.ts';
-import type { ParsedBankEmail } from '../payments/provider.ts';
+import type { PaymentEvent } from '../routes/hub.ts';
+import { cancelHubPayment, HubRequestError, reserveHubPayment } from '../lib/hub.ts';
 import { createDisplayCode, createId } from '../lib/ids.ts';
-import {
-  BANK_TIMESTAMP_TOLERANCE_MS,
-  PAYMENT_INTENT_TTL_MS,
-  PAYMENT_RESERVATION_EXTRA_MS,
-  allocateUniquePayableAmount,
-  buildNamABankVietQrUrl,
-} from '../lib/paymentAmount.ts';
-import { getNamABankPublicConfig, getSetting } from '../lib/settings.ts';
-import { recordAuditLog } from './audit.ts';
-import { sendAdminTelegramAlert } from './notifications.ts';
-import { creditWalletAtomic } from './wallet.ts';
+import { getSetting } from '../lib/settings.ts';
+import { walletCreditStatements } from './wallet.ts';
+
+const NAM_A_BANK_BIN = '970428';
 
 export interface PaymentIntentRow {
   id: string;
@@ -33,85 +27,143 @@ export interface PaymentIntentRow {
   updated_at: number;
 }
 
-export interface BankEmailProcessResult {
-  status: 'duplicate' | 'spoof_rejected' | 'matched_order' | 'matched_topup' | 'late_ticketed' | 'unmatched_ticketed';
-  inboxId?: string;
-  intentId?: string;
-  ticketId?: string;
+/** Số tiền trung tâm đã giữ riêng cho một phiếu chưa lưu. */
+export interface ReservedPayment {
+  /** Mã phiếu ở cả hai nơi; admin đọc nó ở trang giao dịch của trung tâm, nên phiếu của đơn dùng luôn mã đơn. */
+  id: string;
+  userId: string;
+  originalVnd: number;
+  payableVnd: number;
+  expiresAt: number;
+  accountNumber: string;
+  accountName: string;
 }
 
-/**
- * Tạo phiếu thanh toán QR Nam A Bank với số tiền lẻ duy nhất dùng chung cho cả đơn hàng và nạp ví.
- */
-export async function createPaymentIntent(
+/** Chưa nhận chuyển khoản được; `message` hiện thẳng cho người mua. */
+export class PaymentRefusedError extends Error {
+  readonly statusCode: 400 | 403 | 409 | 503;
+
+  constructor(statusCode: 400 | 403 | 409 | 503, message: string) {
+    super(message);
+    this.name = 'PaymentRefusedError';
+    this.statusCode = statusCode;
+  }
+}
+
+/** Đổi lỗi của trung tâm thành câu người mua hiểu được. */
+function toRefusal(error: unknown): PaymentRefusedError {
+  const code = error instanceof HubRequestError ? error.code : '';
+  if (code === 'too_many_waiting') {
+    return new PaymentRefusedError(409, 'Bạn đang có quá nhiều phiếu chờ chuyển khoản. Hãy trả hoặc đợi phiếu cũ hết hạn rồi thử lại.');
+  }
+  if (code === 'invalid_request') {
+    return new PaymentRefusedError(400, 'Số tiền chuyển khoản phải từ 2.000đ đến 100.000.000đ.');
+  }
+  if (code === 'user_banned') {
+    return new PaymentRefusedError(403, 'Tài khoản của bạn đã bị khóa.');
+  }
+  console.error('Cannot reserve a bank transfer', { error: error instanceof Error ? error.message : String(error) });
+  return new PaymentRefusedError(503, 'Chưa nhận chuyển khoản được. Hãy thử lại sau ít phút hoặc trả bằng ví.');
+}
+
+/** Giữ một số tiền lẻ riêng ở trung tâm cho một phiếu sắp tạo; không giữ được thì ném `PaymentRefusedError`. */
+export async function reservePayment(
+  env: Env,
+  params: { id: string; userId: string; originalVnd: number },
+): Promise<ReservedPayment> {
+  const { id, userId, originalVnd } = params;
+  try {
+    const { amount, expiresAt, bank } = await reserveHubPayment(env, { ref: id, userId, price: originalVnd });
+    if (!bank) {
+      throw new HubRequestError(503, 'bank_not_ready');
+    }
+    return { id, userId, originalVnd, payableVnd: amount, expiresAt, ...bank };
+  } catch (error) {
+    throw toRefusal(error);
+  }
+}
+
+/** Trả lại số tiền đã giữ khi phiếu không tạo được; không trả được thì nó tự hết hạn. */
+export async function releasePayment(env: Env, reserved: ReservedPayment): Promise<void> {
+  await cancelHubPayment(env, reserved.id).catch(() => undefined);
+}
+
+/** Ảnh VietQR điền sẵn tài khoản, số tiền và nội dung. */
+function buildVietQrUrl(reserved: ReservedPayment): string {
+  const query = new URLSearchParams({
+    amount: String(reserved.payableVnd),
+    addInfo: reserved.id,
+    accountName: reserved.accountName,
+  });
+  return `https://img.vietqr.io/image/${NAM_A_BANK_BIN}-${encodeURIComponent(reserved.accountNumber)}-compact2.png?${query}`;
+}
+
+/** Lưu phiếu thanh toán cho số tiền đã giữ. */
+export async function savePaymentIntent(
   db: D1Database,
-  params: {
-    kind: PaymentIntentKind;
-    userId: string;
-    orderId?: string | null;
-    originalVnd: number;
-    addInfo?: string;
-    nowMs?: number;
-  },
+  reserved: ReservedPayment,
+  params: { kind: PaymentIntentKind; orderId?: string; nowMs?: number },
 ): Promise<PaymentIntentRow> {
   const nowMs = params.nowMs ?? Date.now();
-  if (params.kind === 'wallet_topup') {
-    const minTopup = await getSetting<number>(db, 'wallet.min_topup_vnd', 10_000);
-    const maxTopup = await getSetting<number>(db, 'wallet.max_topup_vnd', 5_000_000);
-    if (!Number.isInteger(params.originalVnd) || params.originalVnd < minTopup || params.originalVnd > maxTopup) {
-      throw new Error(`Wallet topup amount must be between ${minTopup} and ${maxTopup} VND`);
-    }
-  }
-
-  const bankConfig = await getNamABankPublicConfig(db);
-  const allocation = await allocateUniquePayableAmount(db, params.originalVnd, nowMs);
-  const id = createId('pay');
-  const expiresAt = nowMs + PAYMENT_INTENT_TTL_MS;
-  const reservationUntil = expiresAt + PAYMENT_RESERVATION_EXTRA_MS;
-  const addInfo = params.addInfo ?? `TD ${id.slice(-8).toUpperCase()}`;
-  const qrUrl = buildNamABankVietQrUrl({
-    bankCode: bankConfig.bankCode,
-    accountNumber: bankConfig.accountNumber,
-    accountName: bankConfig.accountName,
-    amountVnd: allocation.payableVnd,
-    addInfo,
-  });
-
-  await db
+  const row = await db
     .prepare(
       `INSERT INTO payment_intents (
         id, kind, user_id, order_id, original_vnd, discount_vnd, payable_vnd,
         status, bank_code, account_number, account_name, qr_url,
         expires_at, reservation_until, created_at, updated_at
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)`,
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?13)
+      RETURNING *`,
     )
     .bind(
-      id,
+      reserved.id,
       params.kind,
-      params.userId,
+      reserved.userId,
       params.orderId ?? null,
-      allocation.originalVnd,
-      allocation.discountVnd,
-      allocation.payableVnd,
-      bankConfig.bankCode,
-      bankConfig.accountNumber,
-      bankConfig.accountName,
-      qrUrl,
-      expiresAt,
-      reservationUntil,
+      reserved.originalVnd,
+      // Giá sát mức tối thiểu thì trung tâm cộng thêm vài đồng thay vì bớt.
+      Math.max(0, reserved.originalVnd - reserved.payableVnd),
+      reserved.payableVnd,
+      NAM_A_BANK_BIN,
+      reserved.accountNumber,
+      reserved.accountName,
+      buildVietQrUrl(reserved),
+      reserved.expiresAt,
       nowMs,
     )
-    .run();
-
-  const row = await db
-    .prepare('SELECT * FROM payment_intents WHERE id = ?1')
-    .bind(id)
     .first<PaymentIntentRow>();
   return row!;
 }
 
+/** Tạo phiếu nạp ví. */
+export async function createTopupIntent(
+  env: Env,
+  params: { userId: string; amountVnd: number },
+): Promise<PaymentIntentRow> {
+  const [minTopup, maxTopup] = await Promise.all([
+    getSetting<number>(env.DB, 'wallet.min_topup_vnd', 10_000),
+    getSetting<number>(env.DB, 'wallet.max_topup_vnd', 5_000_000),
+  ]);
+  if (params.amountVnd < minTopup || params.amountVnd > maxTopup) {
+    throw new PaymentRefusedError(
+      400,
+      `Số tiền nạp phải từ ${minTopup.toLocaleString('vi-VN')}đ đến ${maxTopup.toLocaleString('vi-VN')}đ.`,
+    );
+  }
+  const reserved = await reservePayment(env, {
+    id: createDisplayCode('NAP'),
+    userId: params.userId,
+    originalVnd: params.amountVnd,
+  });
+  try {
+    return await savePaymentIntent(env.DB, reserved, { kind: 'wallet_topup' });
+  } catch (error) {
+    await releasePayment(env, reserved);
+    throw error;
+  }
+}
+
 /**
- * Chuyển trạng thái các phiếu chờ thanh toán quá 15 phút sang expired (vẫn giữ chỗ số tiền thêm 60 phút).
+ * Chuyển trạng thái các phiếu chờ thanh toán quá 15 phút sang expired.
  */
 export async function expireOverduePaymentIntents(
   db: D1Database,
@@ -128,372 +180,120 @@ export async function expireOverduePaymentIntents(
   return result.meta?.changes ?? 0;
 }
 
-function isTrustedSender(senderAddress: string, expectedDomains: string[]): boolean {
-  const normalized = senderAddress.trim().toLowerCase();
-  const atIndex = normalized.lastIndexOf('@');
-  if (atIndex === -1) {
-    return false;
-  }
-  const domain = normalized.slice(atIndex + 1);
-  return expectedDomains.some((expected) => {
-    const clean = expected.trim().toLowerCase();
-    return domain === clean || domain.endsWith(`.${clean}`);
-  });
-}
-
-function matchesAccountIdentity(
-  email: ParsedBankEmail,
-  lastFourDigits: string,
-  expectedAccountName: string,
-): boolean {
-  if (lastFourDigits && lastFourDigits !== '0000') {
-    const cleanMask = email.accountNumberMasked.replace(/\D/g, '');
-    if (!cleanMask.endsWith(lastFourDigits)) {
-      return false;
-    }
-  }
-  if (expectedAccountName && expectedAccountName !== 'CHU TAI KHOAN SHOP' && email.accountName) {
-    return email.accountName.trim().toUpperCase().includes(expectedAccountName.trim().toUpperCase());
-  }
-  return true;
-}
-
-async function createPaymentIssueTicket(
-  db: D1Database,
-  params: {
-    userId: string | null;
-    orderId: string | null;
-    bankInboxId: string;
-    subject: string;
-    description: string;
-    priority: 'high' | 'urgent';
-    nowMs: number;
-  },
-): Promise<string> {
-  const ticketId = createId('tkt');
-  const ticketCode = createDisplayCode('TKT');
-  await db
-    .prepare(
-      `INSERT INTO tickets (
-        id, ticket_code, user_id, category, status, priority, subject, description,
-        order_id, bank_inbox_id, created_at, updated_at
-      ) VALUES (?1, ?2, ?3, 'payment_issue', 'open', ?4, ?5, ?6, ?7, ?8, ?9, ?9)`,
-    )
-    .bind(
-      ticketId,
-      ticketCode,
-      params.userId,
-      params.priority,
-      params.subject,
-      params.description,
-      params.orderId,
-      params.bankInboxId,
-      params.nowMs,
-    )
-    .run();
-
-  await db
-    .prepare(
-      `INSERT INTO ticket_messages (id, ticket_id, author_id, author_role, body, created_at)
-       VALUES (?1, ?2, NULL, 'system', ?3, ?4)`,
-    )
-    .bind(createId('msg'), ticketId, params.description, params.nowMs)
-    .run();
-
-  return ticketId;
+/** Kiểm tra khoản tiền đã được ghi nhận hay chưa. */
+async function isSettled(db: D1Database, transactionId: string): Promise<boolean> {
+  return (
+    (await db.prepare('SELECT 1 FROM bank_inbox WHERE external_message_id = ?1').bind(transactionId).first()) !== null
+  );
 }
 
 /**
- * Xử lý email báo biến động số dư Nam A Bank hoặc webhook dự phòng SePay.
- * Quy tắc:
- * - Chống trùng theo external_message_id.
- * - Kiểm tra nguồn gửi và xác thực DKIM/SPF; email giả mạo bị từ chối và cảnh báo ngay.
- * - Đúng hạn (nới 2 phút): tự động cộng ví (kèm topup_promo để đủ số tiền gốc) hoặc kích hoạt giao đơn.
- * - Chuyển trễ (trong 60 phút giữ chỗ) hoặc không khớp: KHÔNG tự cộng tiền, KHÔNG tự giao hàng; tạo payment_issue ticket cho admin.
+ * Ghi một khoản tiền và áp dụng nó trong cùng một batch. Tiền trả đủ một phiếu còn mở thì trả đơn hoặc nạp ví của phiếu đó.
+ * Mọi khoản khác, kể cả tiền của đơn đã trả hoặc đã hủy và phần chuyển dư, đều vào ví của khách.
  */
-export async function processIncomingBankEmail(
-  env: Env,
-  email: ParsedBankEmail,
-  options: {
-    nowMs?: number;
-    onOrderPaid?: (orderId: string) => Promise<void>;
-  } = {},
-): Promise<BankEmailProcessResult> {
-  const db = env.DB;
-  const nowMs = options.nowMs ?? Date.now();
+async function trySettle(db: D1Database, event: PaymentEvent, nowMs: number): Promise<void> {
+  const { transactionId, userId, amount } = event;
+  const intent =
+    event.ref === null
+      ? null
+      : await db
+          .prepare(
+            `SELECT p.*, o.status AS order_status
+             FROM payment_intents p
+             LEFT JOIN orders o ON o.id = p.order_id
+             WHERE p.id = ?1 AND p.user_id = ?2`,
+          )
+          .bind(event.ref, userId)
+          .first<PaymentIntentRow & { order_status: string | null }>();
 
-  // Bước 1: Kiểm tra chống đọc trùng cùng một email ngân hàng.
-  const duplicate = await db
-    .prepare('SELECT id FROM bank_inbox WHERE external_message_id = ?1')
-    .bind(email.externalMessageId)
-    .first<{ id: string }>();
-  if (duplicate) {
-    return { status: 'duplicate', inboxId: duplicate.id };
-  }
-
-  const bankConfig = await getNamABankPublicConfig(db);
+  const paysIntent =
+    intent !== null &&
+    intent.status !== 'matched' &&
+    amount >= intent.payable_vnd &&
+    (intent.kind === 'wallet_topup' || intent.order_status === 'pending_payment');
+  const paysOrder = paysIntent && intent.kind === 'order';
   const inboxId = createId('ibx');
 
-  // Bước 2: Kiểm tra chống giả mạo cho nguồn Gmail Nam A Bank.
-  const isGmailSource = email.source === 'gmail_namabank';
-  const senderOk = !isGmailSource || isTrustedSender(email.senderAddress, bankConfig.expectedSenderDomains);
-  const authOk = !isGmailSource || email.authHeaderVerified;
-  const identityOk = !isGmailSource || matchesAccountIdentity(email, bankConfig.lastFourDigits, bankConfig.accountName);
-
-  if (!senderOk || !authOk || !identityOk) {
-    await db
+  const statements = [
+    db
       .prepare(
         `INSERT INTO bank_inbox (
-          id, source, external_message_id, sender_address, auth_header_verified,
-          account_number_masked, account_name, amount_vnd, bank_timestamp_ms,
-          subject, raw_excerpt, match_status, received_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'spoof_rejected', ?12)`,
+          id, source, external_message_id, auth_header_verified, amount_vnd, bank_timestamp_ms,
+          match_status, matched_intent_id, received_at
+        ) VALUES (?1, 'gmail_namabank', ?2, 1, ?3, ?4, ?5, ?6, ?7)`,
       )
       .bind(
         inboxId,
-        email.source,
-        email.externalMessageId,
-        email.senderAddress,
-        email.authHeaderVerified ? 1 : 0,
-        email.accountNumberMasked,
-        email.accountName,
-        email.amountVnd,
-        email.bankTimestampMs,
-        email.subject,
-        email.rawExcerpt.slice(0, 500),
+        transactionId,
+        amount,
+        event.paidAt,
+        event.type === 'paid' ? 'matched' : 'manually_assigned',
+        paysIntent ? intent.id : null,
         nowMs,
-      )
-      .run();
-
-    await recordAuditLog(db, {
-      actorId: null,
-      actorRole: 'system',
-      severity: 'critical',
-      action: 'bank_email_spoof_rejected',
-      entityType: 'bank_inbox',
-      entityId: inboxId,
-      metadata: {
-        source: email.source,
-        senderAddress: email.senderAddress,
-        authHeaderVerified: email.authHeaderVerified,
-        amountVnd: email.amountVnd,
-        senderOk,
-        authOk,
-        identityOk,
-      },
-      nowMs,
-    });
-
-    await sendAdminTelegramAlert(
-      env,
-      `[SECURITY] Spoofed bank email rejected (inbox ${inboxId}): from=${email.senderAddress}, amount=${email.amountVnd} VND`,
-      { inboxId },
+      ),
+  ];
+  if (paysIntent) {
+    statements.push(
+      db
+        .prepare(`UPDATE payment_intents SET status = 'matched', matched_inbox_id = ?1, updated_at = ?2 WHERE id = ?3`)
+        .bind(inboxId, nowMs, intent.id),
     );
-
-    return { status: 'spoof_rejected', inboxId };
   }
-
-  // Bước 3: Tìm payment_intent khớp chính xác số tiền lẻ còn trong thời gian giữ chỗ.
-  const intent = await db
-    .prepare(
-      `SELECT * FROM payment_intents
-       WHERE payable_vnd = ?1
-         AND status IN ('pending', 'expired')
-         AND reservation_until >= ?2
-       ORDER BY created_at DESC
-       LIMIT 1`,
-    )
-    .bind(email.amountVnd, email.bankTimestampMs)
-    .first<PaymentIntentRow>();
-
-  // Bước 4: Không tìm thấy phiếu khớp -> ghi nhận unmatched và mở payment_issue ticket.
-  if (!intent) {
-    await db
-      .prepare(
-        `INSERT INTO bank_inbox (
-          id, source, external_message_id, sender_address, auth_header_verified,
-          account_number_masked, account_name, amount_vnd, bank_timestamp_ms,
-          subject, raw_excerpt, match_status, received_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'unmatched', ?12)`,
-      )
-      .bind(
-        inboxId,
-        email.source,
-        email.externalMessageId,
-        email.senderAddress,
-        email.authHeaderVerified ? 1 : 0,
-        email.accountNumberMasked,
-        email.accountName,
-        email.amountVnd,
-        email.bankTimestampMs,
-        email.subject,
-        email.rawExcerpt.slice(0, 500),
-        nowMs,
-      )
-      .run();
-
-    const ticketId = await createPaymentIssueTicket(db, {
-      userId: null,
-      orderId: null,
-      bankInboxId: inboxId,
-      priority: 'high',
-      subject: `Khoản chuyển ${email.amountVnd.toLocaleString('vi-VN')}đ chưa khớp`,
-      description: `Hệ thống nhận được ${email.amountVnd.toLocaleString('vi-VN')}đ qua ${email.source} nhưng không khớp phiếu thanh toán đang chờ. Admin vui lòng đối soát và gán cho đơn hàng hoặc ví khách.`,
-      nowMs,
-    });
-
-    await sendAdminTelegramAlert(
-      env,
-      `[PAYMENT] Unmatched bank transfer ${email.amountVnd} VND (inbox ${inboxId}, ticket ${ticketId})`,
-      { inboxId, ticketId },
+  if (paysOrder) {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE orders
+           SET payment_status = 'paid', status = 'preparing', paid_at = ?1, fulfillment_due = 1, updated_at = ?1
+           WHERE id = ?2`,
+        )
+        .bind(nowMs, intent.order_id),
     );
-
-    return { status: 'unmatched_ticketed', inboxId, ticketId };
   }
 
-  const lowerBound = intent.created_at - BANK_TIMESTAMP_TOLERANCE_MS;
-  const upperBound = intent.expires_at + BANK_TIMESTAMP_TOLERANCE_MS;
-  const isOnTime =
-    email.bankTimestampMs >= lowerBound && email.bankTimestampMs <= upperBound && intent.status === 'pending';
-
-  // Bước 5: Chuyển trễ sau khi hết hạn 15 phút (nhưng còn trong 60 phút giữ chỗ) -> tạo ticket, KHÔNG tự giao/tự cộng.
-  if (!isOnTime) {
-    await db
-      .prepare(
-        `INSERT INTO bank_inbox (
-          id, source, external_message_id, sender_address, auth_header_verified,
-          account_number_masked, account_name, amount_vnd, bank_timestamp_ms,
-          subject, raw_excerpt, match_status, matched_intent_id, received_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'late_matched_ticket', ?12, ?13)`,
-      )
-      .bind(
-        inboxId,
-        email.source,
-        email.externalMessageId,
-        email.senderAddress,
-        email.authHeaderVerified ? 1 : 0,
-        email.accountNumberMasked,
-        email.accountName,
-        email.amountVnd,
-        email.bankTimestampMs,
-        email.subject,
-        email.rawExcerpt.slice(0, 500),
-        intent.id,
-        nowMs,
-      )
-      .run();
-
-    await db
-      .prepare(
-        `UPDATE payment_intents
-         SET status = 'late_ticketed', matched_inbox_id = ?1, updated_at = ?2
-         WHERE id = ?3 AND status IN ('pending', 'expired')`,
-      )
-      .bind(inboxId, nowMs, intent.id)
-      .run();
-
-    const ticketId = await createPaymentIssueTicket(db, {
-      userId: intent.user_id,
-      orderId: intent.order_id,
-      bankInboxId: inboxId,
-      priority: 'high',
-      subject: `Chuyển khoản trễ ${email.amountVnd.toLocaleString('vi-VN')}đ (phiếu ${intent.id})`,
-      description: `Khách đã chuyển ${email.amountVnd.toLocaleString('vi-VN')}đ sau thời hạn 15 phút của phiếu ${intent.id} (${intent.kind}). Theo chính sách, hệ thống không tự giao hàng và không tự cộng ví. Admin vui lòng kiểm tra và xử lý thủ công.`,
-      nowMs,
-    });
-
-    await sendAdminTelegramAlert(
-      env,
-      `[PAYMENT] Late transfer received for intent ${intent.id} (${email.amountVnd} VND) -> ticket ${ticketId}`,
-      { inboxId, intentId: intent.id, ticketId },
+  const reference = { userId, referenceType: 'bank_inbox', referenceId: inboxId, nowMs };
+  const toWallet = paysOrder ? amount - intent.payable_vnd : amount;
+  if (toWallet > 0) {
+    statements.push(
+      ...walletCreditStatements(db, {
+        ...reference,
+        amountVnd: toWallet,
+        entryType: 'topup',
+        idempotencyKey: `bank_${transactionId}`,
+        note: paysOrder ? 'Phần chuyển khoản dư của đơn hàng' : 'Chuyển khoản ngân hàng',
+      }),
     );
-
-    return { status: 'late_ticketed', inboxId, intentId: intent.id, ticketId };
   }
-
-  // Bước 6: Khớp đúng hạn -> chuyển nguyên tử trạng thái phiếu sang matched rồi cộng ví hoặc kích hoạt giao đơn.
-  const locked = await db
-    .prepare(
-      `UPDATE payment_intents
-       SET status = 'matched', matched_inbox_id = ?1, updated_at = ?2
-       WHERE id = ?3 AND status = 'pending'
-       RETURNING id`,
-    )
-    .bind(inboxId, nowMs, intent.id)
-    .first<{ id: string }>();
-
-  if (!locked) {
-    return { status: 'duplicate', intentId: intent.id };
-  }
-
-  await db
-    .prepare(
-      `INSERT INTO bank_inbox (
-        id, source, external_message_id, sender_address, auth_header_verified,
-        account_number_masked, account_name, amount_vnd, bank_timestamp_ms,
-        subject, raw_excerpt, match_status, matched_intent_id, received_at
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'matched', ?12, ?13)`,
-    )
-    .bind(
-      inboxId,
-      email.source,
-      email.externalMessageId,
-      email.senderAddress,
-      email.authHeaderVerified ? 1 : 0,
-      email.accountNumberMasked,
-      email.accountName,
-      email.amountVnd,
-      email.bankTimestampMs,
-      email.subject,
-      email.rawExcerpt.slice(0, 500),
-      intent.id,
-      nowMs,
-    )
-    .run();
-
-  if (intent.kind === 'wallet_topup') {
-    await creditWalletAtomic(db, {
-      userId: intent.user_id,
-      amountVnd: intent.payable_vnd,
-      entryType: 'topup',
-      referenceType: 'payment_intent',
-      referenceId: intent.id,
-      idempotencyKey: `topup_main_${intent.id}`,
-      note: `Bank transfer topup via ${email.source}`,
-      nowMs,
-    });
-    if (intent.discount_vnd > 0) {
-      await creditWalletAtomic(db, {
-        userId: intent.user_id,
+  if (paysIntent && !paysOrder && intent.discount_vnd > 0) {
+    statements.push(
+      ...walletCreditStatements(db, {
+        ...reference,
         amountVnd: intent.discount_vnd,
         entryType: 'topup_promo',
-        referenceType: 'payment_intent',
-        referenceId: intent.id,
         idempotencyKey: `topup_promo_${intent.id}`,
-        note: `Unique amount discount offset for intent ${intent.id}`,
-        nowMs,
-      });
-    }
-    return { status: 'matched_topup', inboxId, intentId: intent.id };
+        note: 'Bù phần tiền lẻ đã bớt để nhận ra phiếu',
+      }),
+    );
   }
+  await db.batch(statements);
+}
 
-  if (intent.order_id) {
-    await db
-      .prepare(
-        `UPDATE orders
-         SET payment_status = 'paid',
-             status = CASE WHEN status = 'pending_payment' THEN 'preparing' ELSE status END,
-             paid_at = COALESCE(paid_at, ?1),
-             updated_at = ?1
-         WHERE id = ?2`,
-      )
-      .bind(nowMs, intent.order_id)
-      .run();
-
-    if (options.onOrderPaid) {
-      await options.onOrderPaid(intent.order_id);
-    }
+/** Xử lý một tin báo tiền của trung tâm; nhận lại cùng một giao dịch thì không tính thêm. */
+export async function settlePayment(db: D1Database, event: PaymentEvent, nowMs: number): Promise<void> {
+  if (await isSettled(db, event.transactionId)) {
+    return;
   }
-
-  return { status: 'matched_order', inboxId, intentId: intent.id };
+  try {
+    await trySettle(db, event, nowMs);
+  } catch (error) {
+    // Tin gửi lặp cùng lúc đã ghi xong, hoặc một khoản khác vừa trả phiếu này: khi đó tính lại theo trạng thái mới.
+    if (await isSettled(db, event.transactionId)) {
+      return;
+    }
+    console.warn('Retrying payment', {
+      transactionId: event.transactionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    await trySettle(db, event, nowMs);
+  }
 }

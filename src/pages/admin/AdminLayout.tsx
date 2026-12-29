@@ -19,7 +19,7 @@ const ADMIN_TABS = [
   { path: '/admin/orders', label: 'Đơn hàng', icon: ShoppingBag },
   { path: '/admin/products', label: 'Sản phẩm', icon: Box },
   { path: '/admin/stock', label: 'Kho hàng', icon: Layers },
-  { path: '/admin/payments', label: 'Thanh toán & Mail', icon: CreditCard },
+  { path: '/admin/payments', label: 'Thanh toán', icon: CreditCard },
   { path: '/admin/suppliers', label: 'Nhà cung cấp', icon: Truck },
   { path: '/admin/finance', label: 'Tài chính', icon: Landmark },
 ];
