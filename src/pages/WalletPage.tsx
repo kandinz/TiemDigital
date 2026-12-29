@@ -89,25 +89,25 @@ export function WalletPage() {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="hero-glow card-surface flex flex-col justify-between space-y-4 p-6">
+        <div className="hero-glow card-surface flex flex-col justify-between space-y-4 p-4 sm:p-6">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
             <Wallet className="h-4 w-4" /> Số dư khả dụng
           </div>
-          <div className="font-mono-num text-3xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+          <div className="font-price text-3xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
             {formatVnd(balanceVnd)}
           </div>
           <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{policyNote}</p>
         </div>
 
-        <form onSubmit={handleTopup} className="card-surface space-y-4 p-6 lg:col-span-2">
+        <form onSubmit={handleTopup} className="card-surface space-y-4 p-4 sm:p-6 lg:col-span-2">
           <h1 className="text-lg font-bold text-zinc-950 dark:text-zinc-50">Nạp tiền qua VietQR</h1>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
             {[50_000, 100_000, 200_000, 500_000, 1_000_000].map((preset) => (
               <button
                 key={preset}
                 type="button"
                 onClick={() => setAmountInput(String(preset))}
-                className={`font-mono-num cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`font-price min-h-[40px] cursor-pointer rounded-xl border px-2 py-1.5 text-xs font-semibold transition-colors sm:px-3 ${
                   amountInput === String(preset)
                     ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:border-cyan-400 dark:bg-cyan-400/15 dark:text-cyan-300'
                     : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'
@@ -120,18 +120,19 @@ export function WalletPage() {
           <div className="flex flex-col gap-3 sm:flex-row">
             <input
               type="text"
+              inputMode="numeric"
               value={amountInput}
               onChange={(e) => setAmountInput(e.target.value)}
               placeholder="Nhập số tiền (VNĐ)"
-              className="input-field font-mono-num"
+              className="input-field font-price h-11"
             />
-            <button type="submit" disabled={submitting} className="btn-primary cursor-pointer whitespace-nowrap px-5 py-2.5 text-sm">
+            <button type="submit" disabled={submitting} className="btn-primary min-h-[44px] cursor-pointer whitespace-nowrap px-5 py-2.5 text-sm">
               {submitting ? 'Đang tạo QR...' : 'Tạo mã nạp QR'}
             </button>
           </div>
           <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-            Hạn mức mỗi lần nạp: <span className="font-mono-num">{formatVnd(minTopup)}</span> –{' '}
-            <span className="font-mono-num">{formatVnd(maxTopup)}</span>. Khi hệ thống bớt vài chục đồng để phân biệt giao dịch, phần lệch sẽ được cộng bù để ví đủ 100% số tiền nạp.
+            Hạn mức mỗi lần nạp: <span className="font-price">{formatVnd(minTopup)}</span> –{' '}
+            <span className="font-price">{formatVnd(maxTopup)}</span>. Khi hệ thống bớt vài chục đồng để phân biệt giao dịch, phần lệch sẽ được cộng bù để ví đủ 100% số tiền nạp.
           </p>
           {error && (
             <div className="rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
@@ -142,12 +143,12 @@ export function WalletPage() {
       </div>
 
       <section className="card-surface overflow-hidden">
-        <div className="flex flex-col gap-3 border-b border-zinc-200/80 px-5 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800/80">
+        <div className="flex flex-col gap-3 border-b border-zinc-200/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:border-zinc-800/80">
           <h2 className="text-base font-bold text-zinc-950 dark:text-zinc-100">Sổ cái giao dịch (bất biến)</h2>
           <select
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
-            className="input-field sm:w-56"
+            className="input-field h-10 sm:w-56"
           >
             <option value="">Tất cả loại giao dịch</option>
             <option value="topup">Nạp tiền chuyển khoản</option>
@@ -158,7 +159,54 @@ export function WalletPage() {
           </select>
         </div>
 
-        <div className="scrollbar-thin overflow-x-auto">
+        <div className="divide-y divide-zinc-200/70 md:hidden dark:divide-zinc-800/80">
+          {entries.length === 0 ? (
+            <div className="px-4 py-10 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              Chưa có giao dịch ví nào.
+            </div>
+          ) : (
+            entries.map((entry) => (
+              <div key={entry.id} className="space-y-1.5 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    {LEDGER_TYPE_LABELS[entry.entryType] ?? entry.entryType}
+                  </span>
+                  <span
+                    className={`font-price shrink-0 text-sm font-bold ${
+                      entry.amountVnd > 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-red-600 dark:text-red-400'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-0.5">
+                      {entry.amountVnd > 0 ? (
+                        <ArrowDownLeft className="h-3.5 w-3.5" />
+                      ) : (
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      )}
+                      {entry.amountVnd > 0 ? '+' : ''}
+                      {formatVnd(entry.amountVnd)}
+                    </span>
+                  </span>
+                </div>
+                <p className="line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  {entry.note || entry.referenceType}
+                </p>
+                <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  <span>{formatDateTime(entry.createdAt)}</span>
+                  <span>
+                    Số dư:{' '}
+                    <strong className="font-price text-zinc-900 dark:text-zinc-100">
+                      {formatVnd(entry.balanceAfterVnd)}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="scrollbar-thin hidden overflow-x-auto md:block">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400">
               <tr>
@@ -188,7 +236,7 @@ export function WalletPage() {
                     <td className="px-5 py-3 text-zinc-500 dark:text-zinc-400">
                       {entry.note || entry.referenceType}
                     </td>
-                    <td className="font-mono-num whitespace-nowrap px-5 py-3 text-right font-semibold">
+                    <td className="font-price whitespace-nowrap px-5 py-3 text-right font-semibold">
                       <span
                         className={
                           entry.amountVnd > 0
@@ -207,7 +255,7 @@ export function WalletPage() {
                         </span>
                       </span>
                     </td>
-                    <td className="font-mono-num whitespace-nowrap px-5 py-3 text-right text-zinc-900 dark:text-zinc-100">
+                    <td className="font-price whitespace-nowrap px-5 py-3 text-right text-zinc-900 dark:text-zinc-100">
                       {formatVnd(entry.balanceAfterVnd)}
                     </td>
                   </tr>

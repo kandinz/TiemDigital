@@ -133,11 +133,11 @@ export function TicketsPage() {
               <Link
                 key={ticket.id}
                 to={`/tickets/${ticket.id}`}
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.03]"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-zinc-50 sm:px-5 sm:py-4 dark:hover:bg-white/[0.03]"
               >
                 <div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                    <span className="font-mono-num font-semibold text-zinc-950 dark:text-zinc-100">
+                    <span className="font-code font-semibold text-zinc-950 dark:text-zinc-100">
                       {ticket.ticketCode}
                     </span>
                     <span>· {TICKET_CATEGORY_LABELS[ticket.category] ?? ticket.category}</span>

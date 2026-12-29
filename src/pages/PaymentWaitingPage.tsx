@@ -92,7 +92,7 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <div className="card-surface overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/80 bg-zinc-50 px-6 py-4 dark:border-zinc-800/80 dark:bg-zinc-950/60">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/80 bg-zinc-50 px-4 py-3.5 sm:px-6 sm:py-4 dark:border-zinc-800/80 dark:bg-zinc-950/60">
           <div>
             <h1 className="text-lg font-bold text-zinc-950 dark:text-zinc-50">
               {intent.kind === 'order' ? 'Thanh toán đơn hàng qua VietQR' : 'Nạp tiền ví qua VietQR'}
@@ -121,7 +121,7 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-6 p-6 sm:grid-cols-2 sm:items-center">
+        <div className="grid grid-cols-1 gap-5 p-4 sm:grid-cols-2 sm:items-center sm:gap-6 sm:p-6">
           <div className="flex flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
             <img
               src={intent.qrUrl}
@@ -142,13 +142,13 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
                 )}
               </div>
               <div className="mt-1.5 flex items-center justify-between gap-2">
-                <span className="font-mono-num text-2xl font-bold text-zinc-950 dark:text-zinc-50">
+                <span className="font-price text-2xl font-bold text-zinc-950 dark:text-zinc-50">
                   {formatVnd(intent.payableVnd)}
                 </span>
                 <button
                   type="button"
                   onClick={() => void copyText('amount', String(intent.payableVnd))}
-                  className="btn-secondary inline-flex cursor-pointer items-center gap-1 px-2.5 py-1.5 text-xs"
+                  className="btn-secondary inline-flex min-h-[38px] cursor-pointer items-center gap-1 px-3 py-1.5 text-xs"
                 >
                   {copiedKey === 'amount' ? (
                     <Check className="h-3.5 w-3.5 text-emerald-500" />
@@ -177,13 +177,13 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-zinc-500 dark:text-zinc-400">Số tài khoản</span>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono-num font-semibold text-zinc-950 dark:text-zinc-100">
+                  <span className="font-code font-semibold text-zinc-950 dark:text-zinc-100">
                     {intent.accountNumber}
                   </span>
                   <button
                     type="button"
                     onClick={() => void copyText('acc', intent.accountNumber)}
-                    className="cursor-pointer text-xs font-medium text-cyan-600 hover:underline dark:text-cyan-400"
+                    className="inline-flex min-h-[38px] cursor-pointer items-center px-2 text-xs font-medium text-cyan-600 hover:underline dark:text-cyan-400"
                   >
                     {copiedKey === 'acc' ? 'Đã chép' : 'Chép'}
                   </button>

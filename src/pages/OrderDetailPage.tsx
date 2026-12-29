@@ -150,7 +150,7 @@ export function OrderDetailPage({ orderId }: { orderId: string }) {
             <ArrowLeft className="h-3.5 w-3.5" /> Danh sách đơn hàng
           </Link>
           <h1 className="flex flex-wrap items-center gap-3 text-2xl font-bold text-zinc-950 dark:text-zinc-50">
-            <span className="font-mono-num">{order.orderCode}</span>
+            <span className="font-code">{order.orderCode}</span>
             <span
               className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
                 ORDER_STATUS_STYLES[order.status] ?? ''
@@ -161,7 +161,7 @@ export function OrderDetailPage({ orderId }: { orderId: string }) {
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
             Đặt lúc {formatDateTime(order.createdAt)} · Tổng tiền:{' '}
-            <strong className="font-mono-num text-zinc-900 dark:text-zinc-100">
+            <strong className="font-price text-zinc-900 dark:text-zinc-100">
               {formatVnd(order.totalVnd)}
             </strong>
           </p>
@@ -191,7 +191,7 @@ export function OrderDetailPage({ orderId }: { orderId: string }) {
       )}
 
       {order.items.map((item) => (
-        <section key={item.id} className="card-surface space-y-4 p-6">
+        <section key={item.id} className="card-surface space-y-4 p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-2 border-b border-zinc-200/80 pb-3 dark:border-zinc-800/80">
             <div>
               <h2 className="text-base font-bold text-zinc-950 dark:text-zinc-100">
@@ -200,18 +200,18 @@ export function OrderDetailPage({ orderId }: { orderId: string }) {
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 {formatWarrantySummary(item.warrantyType, item.warrantyDuration)} · Đã giao{' '}
-                <strong className="font-mono-num text-zinc-900 dark:text-zinc-100">
+                <strong className="font-price text-zinc-900 dark:text-zinc-100">
                   {item.deliveredQuantity}/{item.quantity}
                 </strong>
               </p>
               {item.customerInputValue && (
                 <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">
                   Thông tin bạn cung cấp:{' '}
-                  <span className="font-mono-num font-medium">{item.customerInputValue}</span>
+                  <span className="font-code font-medium">{item.customerInputValue}</span>
                 </p>
               )}
             </div>
-            <div className="font-mono-num text-base font-semibold text-zinc-950 dark:text-zinc-100">
+            <div className="font-price text-base font-semibold text-zinc-950 dark:text-zinc-100">
               {formatVnd(item.unitPriceVnd * item.quantity)}
             </div>
           </div>
@@ -265,13 +265,13 @@ export function OrderDetailPage({ orderId }: { orderId: string }) {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <div className="font-mono-num flex-1 overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs text-cyan-200">
+                      <div className="font-code flex-1 overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs text-cyan-200">
                         {unit.payload ? (isShown ? unit.payload : '••••••••••••••••••••••••') : 'Không thể giải mã'}
                       </div>
                       <button
                         type="button"
                         onClick={() => setRevealed((prev) => ({ ...prev, [unit.id]: !prev[unit.id] }))}
-                        className="btn-secondary cursor-pointer p-2.5"
+                        className="btn-secondary flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center"
                         title={isShown ? 'Ẩn' : 'Hiện'}
                       >
                         {isShown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -280,7 +280,7 @@ export function OrderDetailPage({ orderId }: { orderId: string }) {
                         <button
                           type="button"
                           onClick={() => void handleCopy(unit.id, unit.payload!)}
-                          className="btn-secondary cursor-pointer p-2.5"
+                          className="btn-secondary flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center"
                           title="Chép"
                         >
                           {copiedId === unit.id ? (

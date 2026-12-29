@@ -107,8 +107,39 @@ export function ProductDetailPage({ slug }: { slug: string }) {
     }
   };
 
+  const handleMobilePrimaryAction = () => {
+    if (!user) {
+      navigate('/auth');
+      return;
+    }
+    if (product.customerInputRequired && !customerInput.trim()) {
+      const box = document.getElementById('checkout-box');
+      box?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const input = document.getElementById('customer-input-field');
+      input?.focus();
+      setError(`Vui lòng nhập ${product.customerInputLabel || 'thông tin tài khoản'}.`);
+      return;
+    }
+    void handleCheckout();
+  };
+
+  const handleAddToCart = () => {
+    addItem({
+      productId: product.id,
+      slug: product.slug,
+      name: product.name,
+      priceVnd: product.priceVnd,
+      quantity,
+      customerInputRequired: product.customerInputRequired,
+      customerInputLabel: product.customerInputLabel,
+      customerInputPlaceholder: product.customerInputPlaceholder,
+      customerInputValue: customerInput.trim(),
+    });
+    showToast(`Đã thêm ${quantity} × "${product.name}" vào giỏ hàng.`);
+  };
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 pb-24 sm:space-y-5 lg:pb-0">
       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
         <Link to="/" className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100">
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -118,9 +149,9 @@ export function ProductDetailPage({ slug }: { slug: string }) {
         <span>{product.categoryName}</span>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-5 lg:col-span-2">
-          <div className="card-surface space-y-5 p-6 sm:p-7">
+      <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-3">
+        <div className="space-y-4 sm:space-y-5 lg:col-span-2">
+          <div className="card-surface space-y-5 p-4 sm:p-7">
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
@@ -132,16 +163,31 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                 {(product.fulfillmentMode === 'stock' || product.fulfillmentMode === 'stock_then_supplier') && (
                   <span className="text-zinc-500 dark:text-zinc-400">
                     Kho sẵn:{' '}
-                    <strong className="font-mono-num text-zinc-900 dark:text-zinc-100">
+                    <strong className="font-price text-zinc-900 dark:text-zinc-100">
                       {product.stockAvailable}
                     </strong>
                   </span>
                 )}
               </div>
-              <h1 className="text-2xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50">
+              <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50">
                 {product.name}
               </h1>
               <p className="text-sm text-zinc-600 sm:text-base dark:text-zinc-300">{product.shortDescription}</p>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50 px-4 py-3 lg:hidden dark:border-zinc-800 dark:bg-zinc-950/60">
+              <div>
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Giá bán</div>
+                <div className="font-price text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+                  {formatVnd(product.priceVnd)}
+                </div>
+              </div>
+              <a
+                href="#checkout-box"
+                className="inline-flex min-h-[40px] items-center rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 text-xs font-semibold text-cyan-700 dark:border-cyan-400/30 dark:bg-cyan-400/10 dark:text-cyan-300"
+              >
+                Chọn thanh toán ↓
+              </a>
             </div>
 
             <div className="space-y-2 border-t border-zinc-200/80 pt-5 dark:border-zinc-800/80">
@@ -177,10 +223,10 @@ export function ProductDetailPage({ slug }: { slug: string }) {
           </div>
         </div>
 
-        <aside className="card-surface h-fit space-y-5 p-6 lg:sticky lg:top-24">
+        <aside id="checkout-box" className="card-surface h-fit scroll-mt-20 space-y-5 p-4 sm:p-6 lg:sticky lg:top-24">
           <div className="border-b border-zinc-200/80 pb-4 dark:border-zinc-800/80">
             <div className="text-xs text-zinc-500 dark:text-zinc-400">Đơn giá</div>
-            <div className="font-mono-num text-3xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+            <div className="font-price text-3xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
               {formatVnd(product.priceVnd)}
             </div>
           </div>
@@ -190,7 +236,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                className="btn-secondary h-10 w-10 cursor-pointer text-base"
+                className="btn-secondary h-11 w-11 cursor-pointer text-base"
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
               >
                 −
@@ -201,11 +247,11 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                 max={50}
                 value={quantity}
                 onChange={(e) => setQuantity(Math.min(50, Math.max(1, Number(e.target.value) || 1)))}
-                className="input-field font-mono-num w-20 text-center"
+                className="input-field font-price h-11 w-20 text-center"
               />
               <button
                 type="button"
-                className="btn-secondary h-10 w-10 cursor-pointer text-base"
+                className="btn-secondary h-11 w-11 cursor-pointer text-base"
                 onClick={() => setQuantity((q) => Math.min(50, q + 1))}
               >
                 +
@@ -215,16 +261,20 @@ export function ProductDetailPage({ slug }: { slug: string }) {
 
           {product.customerInputRequired && (
             <div className="space-y-1.5">
-              <label className="block text-sm font-medium text-zinc-900 dark:text-zinc-100">
+              <label
+                htmlFor="customer-input-field"
+                className="block text-sm font-medium text-zinc-900 dark:text-zinc-100"
+              >
                 {product.customerInputLabel || 'Thông tin tài khoản'}{' '}
                 <span className="text-red-500">*</span>
               </label>
               <input
+                id="customer-input-field"
                 type="text"
                 value={customerInput}
                 onChange={(e) => setCustomerInput(e.target.value)}
                 placeholder={product.customerInputPlaceholder}
-                className="input-field"
+                className="input-field h-11"
               />
             </div>
           )}
@@ -234,7 +284,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
             <button
               type="button"
               onClick={() => setPaymentMethod('bank_qr')}
-              className={`flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left text-sm transition-colors ${
+              className={`flex min-h-[56px] w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left text-sm transition-colors ${
                 paymentMethod === 'bank_qr'
                   ? 'border-cyan-500 bg-cyan-500/10 dark:border-cyan-400 dark:bg-cyan-400/10'
                   : 'border-zinc-200 bg-white hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950/50 dark:hover:bg-zinc-800/70'
@@ -249,7 +299,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
             <button
               type="button"
               onClick={() => setPaymentMethod('wallet')}
-              className={`flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left text-sm transition-colors ${
+              className={`flex min-h-[56px] w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left text-sm transition-colors ${
                 paymentMethod === 'wallet'
                   ? 'border-cyan-500 bg-cyan-500/10 dark:border-cyan-400 dark:bg-cyan-400/10'
                   : 'border-zinc-200 bg-white hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950/50 dark:hover:bg-zinc-800/70'
@@ -259,7 +309,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
               <div>
                 <div className="font-semibold text-zinc-950 dark:text-zinc-100">Số dư ví</div>
                 <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Hiện có: <span className="font-mono-num">{formatVnd(walletBalanceVnd)}</span>
+                  Hiện có: <span className="font-price">{formatVnd(walletBalanceVnd)}</span>
                   {!walletEnough && user ? ' (chưa đủ)' : ''}
                 </div>
               </div>
@@ -268,7 +318,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
 
           <div className="flex items-center justify-between border-t border-zinc-200/80 pt-3.5 text-sm dark:border-zinc-800/80">
             <span className="text-zinc-500 dark:text-zinc-400">Tổng thanh toán</span>
-            <span className="font-mono-num text-xl font-bold text-zinc-950 dark:text-zinc-50">
+            <span className="font-price text-xl font-bold text-zinc-950 dark:text-zinc-50">
               {formatVnd(totalVnd)}
             </span>
           </div>
@@ -284,7 +334,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
               type="button"
               disabled={!isAvailable || submitting || (paymentMethod === 'wallet' && Boolean(user) && !walletEnough)}
               onClick={handleCheckout}
-              className="btn-primary w-full cursor-pointer py-2.5 text-sm"
+              className="btn-primary min-h-[44px] w-full cursor-pointer py-2.5 text-sm"
             >
               {!isAvailable
                 ? 'Sản phẩm đang tạm ngừng'
@@ -300,21 +350,8 @@ export function ProductDetailPage({ slug }: { slug: string }) {
             {isAvailable && (
               <button
                 type="button"
-                onClick={() => {
-                  addItem({
-                    productId: product.id,
-                    slug: product.slug,
-                    name: product.name,
-                    priceVnd: product.priceVnd,
-                    quantity,
-                    customerInputRequired: product.customerInputRequired,
-                    customerInputLabel: product.customerInputLabel,
-                    customerInputPlaceholder: product.customerInputPlaceholder,
-                    customerInputValue: customerInput.trim(),
-                  });
-                  showToast(`Đã thêm ${quantity} × "${product.name}" vào giỏ hàng.`);
-                }}
-                className="btn-secondary flex w-full cursor-pointer items-center justify-center gap-1.5 py-2.5 text-sm"
+                onClick={handleAddToCart}
+                className="btn-secondary flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 py-2.5 text-sm"
               >
                 <ShoppingCart className="h-4 w-4" />
                 Thêm vào giỏ hàng
@@ -326,6 +363,45 @@ export function ProductDetailPage({ slug }: { slug: string }) {
             Lưu ý: Khi hết nguồn hoặc có sự cố giao dịch, hệ thống sẽ mở ticket để admin xử lý trực tiếp, không tự động hoàn tiền.
           </p>
         </aside>
+      </div>
+
+      <div className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-20 border-t border-zinc-200/90 bg-white/95 px-3.5 py-2.5 backdrop-blur-xl lg:hidden dark:border-zinc-800/90 dark:bg-zinc-950/95">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Tổng cộng</div>
+            <div className="font-price truncate text-lg font-bold text-zinc-950 dark:text-zinc-50">
+              {formatVnd(totalVnd)}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {isAvailable && (
+              <button
+                type="button"
+                onClick={handleAddToCart}
+                aria-label="Thêm vào giỏ hàng"
+                className="btn-secondary flex h-11 w-11 cursor-pointer items-center justify-center"
+              >
+                <ShoppingCart className="h-4.5 w-4.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!isAvailable || submitting || (paymentMethod === 'wallet' && Boolean(user) && !walletEnough)}
+              onClick={handleMobilePrimaryAction}
+              className="btn-primary h-11 cursor-pointer whitespace-nowrap px-4 text-sm"
+            >
+              {!isAvailable
+                ? 'Tạm ngừng'
+                : submitting
+                  ? 'Đang tạo...'
+                  : !user
+                    ? 'Đăng nhập'
+                    : paymentMethod === 'wallet'
+                      ? 'Thanh toán ví'
+                      : 'Mua ngay · QR'}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

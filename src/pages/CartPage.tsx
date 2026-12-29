@@ -93,33 +93,50 @@ export function CartPage() {
         </div>
 
         {items.map((item) => (
-          <div key={item.productId} className="card-surface space-y-3 p-5">
+          <div key={item.productId} className="card-surface space-y-3 p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <Link
                   to={`/products/${item.slug}`}
                   className="font-semibold text-zinc-950 hover:text-cyan-700 dark:text-zinc-100 dark:hover:text-cyan-300"
                 >
                   {item.name}
                 </Link>
-                <div className="font-mono-num text-sm text-zinc-500 dark:text-zinc-400">
+                <div className="font-price text-sm text-zinc-500 dark:text-zinc-400">
                   {formatVnd(item.priceVnd)} / món
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateQuantity(item.productId, Math.max(1, item.quantity - 1))}
+                  className="btn-secondary flex h-10 w-10 cursor-pointer items-center justify-center text-base"
+                  aria-label="Giảm số lượng"
+                >
+                  −
+                </button>
                 <input
                   type="number"
                   min={1}
                   max={50}
                   value={item.quantity}
-                  onChange={(e) => updateQuantity(item.productId, Number(e.target.value) || 1)}
-                  className="input-field font-mono-num w-20 text-center"
+                  onChange={(e) => updateQuantity(item.productId, Math.min(50, Math.max(1, Number(e.target.value) || 1)))}
+                  className="input-field font-price h-10 w-14 text-center"
                 />
                 <button
                   type="button"
+                  onClick={() => updateQuantity(item.productId, Math.min(50, item.quantity + 1))}
+                  className="btn-secondary flex h-10 w-10 cursor-pointer items-center justify-center text-base"
+                  aria-label="Tăng số lượng"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
                   onClick={() => removeItem(item.productId)}
-                  className="btn-secondary cursor-pointer p-2 text-red-600 hover:border-red-500/40 hover:bg-red-500/10 dark:text-red-400"
+                  className="btn-secondary ml-1 flex h-10 w-10 cursor-pointer items-center justify-center text-red-600 hover:border-red-500/40 hover:bg-red-500/10 dark:text-red-400"
                   title="Xóa"
+                  aria-label="Xóa sản phẩm"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -143,13 +160,13 @@ export function CartPage() {
         ))}
       </div>
 
-      <aside className="card-surface h-fit space-y-4 p-6 lg:sticky lg:top-24">
+      <aside className="card-surface h-fit space-y-4 p-4 sm:p-6 lg:sticky lg:top-24">
         <h2 className="text-base font-bold text-zinc-950 dark:text-zinc-100">Thanh toán đơn gộp</h2>
         <div className="space-y-2">
           <button
             type="button"
             onClick={() => setPaymentMethod('bank_qr')}
-            className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl border p-3 text-left text-sm transition-colors ${
+            className={`flex min-h-[48px] w-full cursor-pointer items-center gap-2.5 rounded-xl border p-3 text-left text-sm transition-colors ${
               paymentMethod === 'bank_qr'
                 ? 'border-cyan-500 bg-cyan-500/10 dark:border-cyan-400 dark:bg-cyan-400/10'
                 : 'border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950/50'
@@ -161,20 +178,20 @@ export function CartPage() {
           <button
             type="button"
             onClick={() => setPaymentMethod('wallet')}
-            className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl border p-3 text-left text-sm transition-colors ${
+            className={`flex min-h-[48px] w-full cursor-pointer items-center gap-2.5 rounded-xl border p-3 text-left text-sm transition-colors ${
               paymentMethod === 'wallet'
                 ? 'border-cyan-500 bg-cyan-500/10 dark:border-cyan-400 dark:bg-cyan-400/10'
                 : 'border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950/50'
             }`}
           >
             <Wallet className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
-            <span className="font-mono-num">Ví ({formatVnd(walletBalanceVnd)})</span>
+            <span className="font-price">Ví ({formatVnd(walletBalanceVnd)})</span>
           </button>
         </div>
 
         <div className="flex items-center justify-between border-t border-zinc-200/80 pt-3.5 dark:border-zinc-800/80">
           <span className="text-sm text-zinc-500 dark:text-zinc-400">Tổng cộng</span>
-          <span className="font-mono-num text-xl font-bold text-zinc-950 dark:text-zinc-50">
+          <span className="font-price text-xl font-bold text-zinc-950 dark:text-zinc-50">
             {formatVnd(totalVnd)}
           </span>
         </div>

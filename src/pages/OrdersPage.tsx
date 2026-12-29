@@ -65,60 +65,98 @@ export function OrdersPage() {
             <p>Bạn chưa có đơn hàng nào.</p>
           </div>
         ) : (
-          <div className="scrollbar-thin overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400">
-                <tr>
-                  <th className="px-5 py-3 font-medium">Mã đơn</th>
-                  <th className="px-5 py-3 font-medium">Ngày tạo</th>
-                  <th className="px-5 py-3 font-medium">Thanh toán</th>
-                  <th className="px-5 py-3 font-medium">Trạng thái</th>
-                  <th className="px-5 py-3 text-right font-medium">Tổng tiền</th>
-                  <th className="px-5 py-3"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800/80">
-                {orders.map((order) => (
-                  <tr
-                    key={order.id}
-                    className="transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.03]"
-                  >
-                    <td className="font-mono-num px-5 py-3.5 font-semibold text-zinc-950 dark:text-zinc-100">
+          <>
+            <div className="divide-y divide-zinc-200/70 md:hidden dark:divide-zinc-800/80">
+              {orders.map((order) => (
+                <Link
+                  key={order.id}
+                  to={`/orders/${order.id}`}
+                  className="block space-y-2.5 p-4 transition-colors active:bg-zinc-50 dark:active:bg-white/[0.03]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-code text-sm font-semibold text-zinc-950 dark:text-zinc-100">
                       {order.orderCode}
-                    </td>
-                    <td className="px-5 py-3.5 text-xs text-zinc-500 dark:text-zinc-400">
-                      {formatDateTime(order.createdAt)}
-                    </td>
-                    <td className="px-5 py-3.5 text-xs text-zinc-600 dark:text-zinc-300">
-                      {order.paymentMethod === 'wallet' ? 'Ví' : 'VietQR'} ·{' '}
-                      {order.paymentStatus === 'paid' ? 'Đã trả' : 'Chưa trả'}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <span
-                        className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                          ORDER_STATUS_STYLES[order.status] ?? ''
-                        }`}
-                      >
-                        {ORDER_STATUS_LABELS[order.status] ?? order.status}
-                      </span>
-                    </td>
-                    <td className="font-mono-num px-5 py-3.5 text-right font-semibold text-zinc-950 dark:text-zinc-100">
+                    </span>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                        ORDER_STATUS_STYLES[order.status] ?? ''
+                      }`}
+                    >
+                      {ORDER_STATUS_LABELS[order.status] ?? order.status}
+                    </span>
+                  </div>
+                  <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {formatDateTime(order.createdAt)} · {order.paymentMethod === 'wallet' ? 'Ví' : 'VietQR'} ·{' '}
+                    {order.paymentStatus === 'paid' ? 'Đã trả' : 'Chưa trả'}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="font-price text-base font-bold text-zinc-950 dark:text-zinc-50">
                       {formatVnd(order.totalVnd)}
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <Link
-                        to={`/orders/${order.id}`}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-600 hover:underline dark:text-cyan-400"
-                      >
-                        Chi tiết
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
-                    </td>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-600 dark:text-cyan-400">
+                      Xem chi tiết
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+
+            <div className="scrollbar-thin hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400">
+                  <tr>
+                    <th className="px-5 py-3 font-medium">Mã đơn</th>
+                    <th className="px-5 py-3 font-medium">Ngày tạo</th>
+                    <th className="px-5 py-3 font-medium">Thanh toán</th>
+                    <th className="px-5 py-3 font-medium">Trạng thái</th>
+                    <th className="px-5 py-3 text-right font-medium">Tổng tiền</th>
+                    <th className="px-5 py-3"></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800/80">
+                  {orders.map((order) => (
+                    <tr
+                      key={order.id}
+                      className="transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.03]"
+                    >
+                      <td className="font-code px-5 py-3.5 font-semibold text-zinc-950 dark:text-zinc-100">
+                        {order.orderCode}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-zinc-500 dark:text-zinc-400">
+                        {formatDateTime(order.createdAt)}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-zinc-600 dark:text-zinc-300">
+                        {order.paymentMethod === 'wallet' ? 'Ví' : 'VietQR'} ·{' '}
+                        {order.paymentStatus === 'paid' ? 'Đã trả' : 'Chưa trả'}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                            ORDER_STATUS_STYLES[order.status] ?? ''
+                          }`}
+                        >
+                          {ORDER_STATUS_LABELS[order.status] ?? order.status}
+                        </span>
+                      </td>
+                      <td className="font-price px-5 py-3.5 text-right font-semibold text-zinc-950 dark:text-zinc-100">
+                        {formatVnd(order.totalVnd)}
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <Link
+                          to={`/orders/${order.id}`}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-600 hover:underline dark:text-cyan-400"
+                        >
+                          Chi tiết
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>
