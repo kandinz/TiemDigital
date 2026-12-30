@@ -1,12 +1,10 @@
 import { Layout } from './components/Layout.tsx';
 import { Toaster } from './components/Toaster.tsx';
 import { AuthProvider } from './lib/authContext.tsx';
-import { CartProvider } from './lib/cartContext.tsx';
 import { RouterProvider, matchRoute, useRouter } from './lib/router.tsx';
 import { ThemeProvider } from './lib/themeContext.tsx';
 import { AccountPage } from './pages/AccountPage.tsx';
 import { AuthPage } from './pages/AuthPage.tsx';
-import { CartPage } from './pages/CartPage.tsx';
 import { LegalPage } from './pages/LegalPages.tsx';
 import { OrderDetailPage } from './pages/OrderDetailPage.tsx';
 import { OrdersPage } from './pages/OrdersPage.tsx';
@@ -17,6 +15,7 @@ import { TicketDetailPage } from './pages/TicketDetailPage.tsx';
 import { TicketsPage } from './pages/TicketsPage.tsx';
 import { WalletPage } from './pages/WalletPage.tsx';
 import { AdminAudit } from './pages/admin/AdminAudit.tsx';
+import { AdminCategories } from './pages/admin/AdminCategories.tsx';
 import { AdminDashboard } from './pages/admin/AdminDashboard.tsx';
 import { AdminFinance } from './pages/admin/AdminFinance.tsx';
 import { AdminLayout } from './pages/admin/AdminLayout.tsx';
@@ -32,6 +31,7 @@ import { AdminUsers } from './pages/admin/AdminUsers.tsx';
 
 function AdminRoutes({ path }: { path: string }) {
   if (path === '/admin/orders') return <AdminOrders />;
+  if (path === '/admin/categories') return <AdminCategories />;
   if (path === '/admin/products') return <AdminProducts />;
   if (path === '/admin/stock') return <AdminStock />;
   if (path === '/admin/suppliers') return <AdminSuppliers />;
@@ -48,7 +48,6 @@ function AdminRoutes({ path }: { path: string }) {
 function StorefrontRoutes({ path }: { path: string }) {
   if (path === '/') return <StorefrontPage />;
   if (path === '/auth') return <AuthPage />;
-  if (path === '/cart') return <CartPage />;
   if (path === '/account') return <AccountPage />;
   if (path === '/wallet') return <WalletPage />;
   if (path === '/orders') return <OrdersPage />;
@@ -88,16 +87,14 @@ function RouteSwitch() {
   );
 }
 
-/** Gốc ứng dụng kết nối Theme, Router, Auth, Cart và hệ thống Toast. */
+/** Gốc ứng dụng kết nối Theme, Router, Auth và hệ thống Toast. */
 export function App() {
   return (
     <ThemeProvider>
       <RouterProvider>
         <AuthProvider>
-          <CartProvider>
-            <RouteSwitch />
-            <Toaster />
-          </CartProvider>
+          <RouteSwitch />
+          <Toaster />
         </AuthProvider>
       </RouterProvider>
     </ThemeProvider>

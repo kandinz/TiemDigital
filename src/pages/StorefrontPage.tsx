@@ -3,8 +3,11 @@ import {
   Search,
   ShieldCheck,
   ArrowRight,
-  ShoppingCart,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
   X,
+  XCircle,
   Sparkles,
   CheckCircle2,
   LayoutGrid,
@@ -15,16 +18,15 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
-import { useCart } from '../lib/cartContext.tsx';
-import { FULFILLMENT_LABELS, formatVnd, formatWarrantySummary } from '../lib/format.ts';
+import { formatVnd, formatWarrantySummary } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
-import { showToast } from '../lib/toast.ts';
 
 interface Category {
   id: string;
   slug: string;
   name: string;
   description: string;
+  sortOrder?: number;
 }
 
 interface ProductSummary {
@@ -39,10 +41,14 @@ interface ProductSummary {
   saleStatus: string;
   warrantyType: string;
   warrantyDuration: number;
-  stockAvailable: number;
-  customerInputRequired?: boolean;
-  customerInputLabel?: string;
-  customerInputPlaceholder?: string;
+  inStock: boolean;
+}
+
+interface ProductGroup {
+  slug: string;
+  name: string;
+  description: string;
+  products: ProductSummary[];
 }
 
 type SortKey = 'default' | 'price_asc' | 'price_desc';
@@ -102,15 +108,14 @@ function getCategoryMeta(slug: string): { icon: LucideIcon; tintClass: string } 
   };
 }
 
-/** Trang chủ cửa hàng ưu tiên tìm kiếm nhanh, lưới danh mục trực quan và thao tác thuận tay trên di động. */
+/** Trang chủ cửa hàng ưu tiên tìm kiếm nhanh, lưới danh mục ưu tiên và nhóm sản phẩm thu gọn/mở rộng. */
 export function StorefrontPage() {
-  const { addItem } = useCart();
   const [categories, setCategories] = useState<Category[]>([]);
   const [allProducts, setAllProducts] = useState<ProductSummary[]>([]);
   const [selectedCategory, setSelectedCategory] = useState('');
-  const [fulfillmentFilter, setFulfillmentFilter] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('default');
   const [searchText, setSearchText] = useState('');
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -168,9 +173,6 @@ export function StorefrontPage() {
         return haystack.includes(query);
       });
     }
-    if (fulfillmentFilter) {
-      list = list.filter((p) => p.fulfillmentMode === fulfillmentFilter);
-    }
     if (sortBy === 'price_asc') {
       return [...list].sort((a, b) => a.priceVnd - b.priceVnd);
     }
@@ -178,31 +180,136 @@ export function StorefrontPage() {
       return [...list].sort((a, b) => b.priceVnd - a.priceVnd);
     }
     return list;
-  }, [allProducts, selectedCategory, searchText, fulfillmentFilter, sortBy]);
+  }, [allProducts, selectedCategory, searchText, sortBy]);
 
-  const hasFilters = Boolean(selectedCategory || fulfillmentFilter || searchText.trim());
+  const groupedProducts = useMemo<ProductGroup[]>(() => {
+    const bySlug = new Map<string, ProductSummary[]>();
+    for (const product of visibleProducts) {
+      const bucket = bySlug.get(product.categorySlug) ?? [];
+      bucket.push(product);
+      bySlug.set(product.categorySlug, bucket);
+    }
+
+    const groups: ProductGroup[] = [];
+    const seen = new Set<string>();
+    for (const cat of categories) {
+      const items = bySlug.get(cat.slug);
+      if (items && items.length > 0) {
+        groups.push({
+          slug: cat.slug,
+          name: cat.name,
+          description: cat.description,
+          products: items,
+        });
+        seen.add(cat.slug);
+      }
+    }
+
+    for (const [slug, items] of bySlug.entries()) {
+      if (!seen.has(slug) && items.length > 0) {
+        groups.push({
+          slug,
+          name: items[0].categoryName,
+          description: '',
+          products: items,
+        });
+      }
+    }
+
+    return groups;
+  }, [categories, visibleProducts]);
+
+  const hasFilters = Boolean(selectedCategory || searchText.trim());
+  const allCollapsed =
+    groupedProducts.length > 0 && groupedProducts.every((group) => Boolean(collapsedCategories[group.slug]));
 
   const handleResetFilters = () => {
     setSelectedCategory('');
-    setFulfillmentFilter('');
     setSearchText('');
   };
 
-  const handleQuickAdd = (product: ProductSummary, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    addItem({
-      productId: product.id,
-      slug: product.slug,
-      name: product.name,
-      priceVnd: product.priceVnd,
-      quantity: 1,
-      customerInputRequired: Boolean(product.customerInputRequired),
-      customerInputLabel: product.customerInputLabel ?? '',
-      customerInputPlaceholder: product.customerInputPlaceholder ?? '',
-      customerInputValue: '',
-    });
-    showToast(`Đã thêm "${product.name}" vào giỏ hàng.`);
+  const handleSearchChange = (value: string) => {
+    setSearchText(value);
+    if (value.trim()) {
+      setCollapsedCategories({});
+    }
+  };
+
+  const toggleCategoryGroup = (slug: string) => {
+    setCollapsedCategories((prev) => ({
+      ...prev,
+      [slug]: !prev[slug],
+    }));
+  };
+
+  const toggleAllGroups = () => {
+    if (allCollapsed) {
+      setCollapsedCategories({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const group of groupedProducts) {
+      next[group.slug] = true;
+    }
+    setCollapsedCategories(next);
+  };
+
+  const renderProductCard = (product: ProductSummary) => {
+    const inStock = product.inStock;
+    return (
+      <Link
+        key={product.id}
+        to={`/products/${product.slug}`}
+        className="card-surface group flex flex-col justify-between p-4 transition-all duration-150 active:scale-[0.99] sm:p-5 sm:hover:-translate-y-0.5 sm:hover:border-cyan-500/60 sm:hover:shadow-lg sm:hover:shadow-cyan-500/5 dark:sm:hover:border-cyan-400/50"
+      >
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              {product.categoryName}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold ${
+                inStock
+                  ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/15 dark:text-emerald-300'
+                  : 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/25 dark:bg-rose-400/15 dark:text-rose-300'
+              }`}
+            >
+              {inStock ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+              {inStock ? 'Còn hàng' : 'Hết hàng'}
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <h2 className="text-base font-semibold leading-snug text-zinc-950 transition-colors group-hover:text-cyan-700 dark:text-zinc-50 dark:group-hover:text-cyan-300">
+              {product.name}
+            </h2>
+            <p className="line-clamp-2 text-sm text-zinc-600 dark:text-zinc-400">
+              {product.shortDescription}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="inline-flex items-center gap-1">
+              <ShieldCheck className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
+              {formatWarrantySummary(product.warrantyType, product.warrantyDuration)}
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between gap-3 border-t border-zinc-200/70 pt-3.5 sm:mt-5 sm:pt-4 dark:border-zinc-800/80">
+          <div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Giá bán</div>
+            <div className="font-price text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+              {formatVnd(product.priceVnd)}
+            </div>
+          </div>
+          <span className="inline-flex h-10 items-center gap-1 rounded-xl bg-cyan-500/10 px-3.5 text-xs font-semibold text-cyan-700 transition-colors group-hover:bg-cyan-600 group-hover:text-white sm:h-9 sm:px-3 dark:bg-cyan-400/10 dark:text-cyan-300 dark:group-hover:bg-cyan-400 dark:group-hover:text-zinc-950">
+            Xem
+            <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </div>
+      </Link>
+    );
   };
 
   const allCardSpanClass =
@@ -217,9 +324,9 @@ export function StorefrontPage() {
         <input
           type="text"
           value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
+          onChange={(e) => handleSearchChange(e.target.value)}
           placeholder="Tìm sản phẩm, tài khoản AI, key bản quyền..."
-          className="input-field h-11 rounded-2xl pl-10 pr-10"
+          className="input-field h-11 rounded-2xl pl-11 pr-10"
         />
         {searchText && (
           <button
@@ -312,7 +419,7 @@ export function StorefrontPage() {
       </section>
 
       <section className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center justify-between gap-3 sm:justify-start">
+        <div className="flex flex-wrap items-center gap-3">
           <p className="text-xs text-zinc-500 sm:text-sm dark:text-zinc-400">
             Hiển thị{' '}
             <strong className="font-price font-semibold text-zinc-950 dark:text-zinc-100">
@@ -331,24 +438,31 @@ export function StorefrontPage() {
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-          <select
-            aria-label="Lọc hình thức giao"
-            value={fulfillmentFilter}
-            onChange={(e) => setFulfillmentFilter(e.target.value)}
-            className="input-field h-10 sm:w-44"
-          >
-            <option value="">Mọi hình thức</option>
-            <option value="stock">Giao ngay</option>
-            <option value="supplier">Tự động NCC</option>
-            <option value="stock_then_supplier">Kho + Tự động</option>
-            <option value="manual">Giao tay</option>
-          </select>
+        <div className="flex items-center gap-2">
+          {selectedCategory === '' && groupedProducts.length > 1 && (
+            <button
+              type="button"
+              onClick={toggleAllGroups}
+              className="btn-secondary inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 px-3 text-xs"
+            >
+              {allCollapsed ? (
+                <>
+                  <ChevronsUpDown className="h-3.5 w-3.5" />
+                  Mở rộng tất cả
+                </>
+              ) : (
+                <>
+                  <ChevronsDownUp className="h-3.5 w-3.5" />
+                  Thu gọn tất cả
+                </>
+              )}
+            </button>
+          )}
           <select
             aria-label="Sắp xếp"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortKey)}
-            className="input-field h-10 sm:w-40"
+            className="input-field h-10 w-full sm:w-44"
           >
             <option value="default">Mặc định</option>
             <option value="price_asc">Giá thấp → cao</option>
@@ -372,7 +486,7 @@ export function StorefrontPage() {
       ) : visibleProducts.length === 0 ? (
         <div className="card-surface space-y-3 p-10 text-center sm:p-12">
           <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            Chưa tìm thấy sản phẩm phù hợp. Hãy thử đổi danh mục, hình thức giao hoặc từ khóa.
+            Chưa tìm thấy sản phẩm phù hợp. Hãy thử đổi danh mục hoặc từ khóa.
           </p>
           {hasFilters && (
             <button
@@ -384,85 +498,57 @@ export function StorefrontPage() {
             </button>
           )}
         </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
-          {visibleProducts.map((product) => {
-            const available = product.saleStatus === 'active';
-            const showStock =
-              product.fulfillmentMode === 'stock' || product.fulfillmentMode === 'stock_then_supplier';
+      ) : selectedCategory === '' ? (
+        <div className="space-y-4">
+          {groupedProducts.map((group) => {
+            const { icon: Icon, tintClass } = getCategoryMeta(group.slug);
+            const isCollapsed = Boolean(collapsedCategories[group.slug]);
             return (
-              <Link
-                key={product.id}
-                to={`/products/${product.slug}`}
-                className="card-surface group flex flex-col justify-between p-4 transition-all duration-150 active:scale-[0.99] sm:p-5 sm:hover:-translate-y-0.5 sm:hover:border-cyan-500/60 sm:hover:shadow-lg sm:hover:shadow-cyan-500/5 dark:sm:hover:border-cyan-400/50"
-              >
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                      {product.categoryName}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold ${
-                        available
-                          ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/15 dark:text-emerald-300'
-                          : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/15 dark:text-amber-300'
-                      }`}
-                    >
-                      {available && <CheckCircle2 className="h-3 w-3" />}
-                      {available ? FULFILLMENT_LABELS[product.fulfillmentMode] ?? 'Đang bán' : 'Tạm ngừng'}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <h2 className="text-base font-semibold leading-snug text-zinc-950 transition-colors group-hover:text-cyan-700 dark:text-zinc-50 dark:group-hover:text-cyan-300">
-                      {product.name}
-                    </h2>
-                    <p className="line-clamp-2 text-sm text-zinc-600 dark:text-zinc-400">
-                      {product.shortDescription}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
-                    <span className="inline-flex items-center gap-1">
-                      <ShieldCheck className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
-                      {formatWarrantySummary(product.warrantyType, product.warrantyDuration)}
-                    </span>
-                    {showStock && (
-                      <span className="font-price">
-                        Kho: <strong className="text-zinc-800 dark:text-zinc-200">{product.stockAvailable}</strong>
+              <section key={group.slug} className="space-y-3">
+                <button
+                  type="button"
+                  aria-expanded={!isCollapsed}
+                  onClick={() => toggleCategoryGroup(group.slug)}
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-zinc-200/90 bg-white px-3.5 py-3 text-left transition-colors hover:border-cyan-500/40 hover:bg-zinc-50/80 sm:px-4 dark:border-zinc-800 dark:bg-zinc-900/80 dark:hover:border-cyan-400/35 dark:hover:bg-zinc-900"
+                >
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tintClass}`}>
+                    <Icon className="h-4.5 w-4.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-semibold text-zinc-950 sm:text-base dark:text-zinc-50">
+                        {group.name}
+                      </h2>
+                      <span className="font-price rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                        {group.products.length} sản phẩm
                       </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mt-4 flex items-center justify-between gap-3 border-t border-zinc-200/70 pt-3.5 sm:mt-5 sm:pt-4 dark:border-zinc-800/80">
-                  <div>
-                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Giá bán</div>
-                    <div className="font-price text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-                      {formatVnd(product.priceVnd)}
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {available && !product.customerInputRequired && (
-                      <button
-                        type="button"
-                        onClick={(e) => handleQuickAdd(product, e)}
-                        title="Thêm nhanh vào giỏ"
-                        aria-label={`Thêm ${product.name} vào giỏ`}
-                        className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-700 transition-colors hover:border-cyan-500/60 hover:bg-cyan-500/10 hover:text-cyan-700 sm:h-9 sm:w-9 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-cyan-400/60 dark:hover:text-cyan-300"
-                      >
-                        <ShoppingCart className="h-4 w-4" />
-                      </button>
+                    {group.description && (
+                      <p className="mt-0.5 hidden truncate text-xs text-zinc-500 sm:block dark:text-zinc-400">
+                        {group.description}
+                      </p>
                     )}
-                    <span className="inline-flex h-10 items-center gap-1 rounded-xl bg-cyan-500/10 px-3.5 text-xs font-semibold text-cyan-700 transition-colors group-hover:bg-cyan-600 group-hover:text-white sm:h-9 sm:px-3 dark:bg-cyan-400/10 dark:text-cyan-300 dark:group-hover:bg-cyan-400 dark:group-hover:text-zinc-950">
-                      Xem
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </span>
                   </div>
-                </div>
-              </Link>
+                  <ChevronDown
+                    aria-hidden
+                    className={`h-4.5 w-4.5 shrink-0 text-zinc-400 transition-transform duration-200 ${
+                      isCollapsed ? '-rotate-90' : ''
+                    }`}
+                  />
+                </button>
+
+                {!isCollapsed && (
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+                    {group.products.map(renderProductCard)}
+                  </div>
+                )}
+              </section>
             );
           })}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+          {visibleProducts.map(renderProductCard)}
         </div>
       )}
     </div>

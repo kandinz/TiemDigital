@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ShieldCheck, Wallet, QrCode, ShoppingCart, Zap, CheckCircle2, Lock } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, QrCode, Wallet, XCircle } from 'lucide-react';
 import { apiRequest, generateIdempotencyKey } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
-import { useCart } from '../lib/cartContext.tsx';
-import { FULFILLMENT_LABELS, formatVnd, formatWarrantySummary } from '../lib/format.ts';
+import { FULFILLMENT_LABELS, formatVnd } from '../lib/format.ts';
 import { Link, useRouter } from '../lib/router.tsx';
-import { showToast } from '../lib/toast.ts';
 
 interface ProductDetail {
   id: string;
@@ -23,13 +21,12 @@ interface ProductDetail {
   customerInputRequired: boolean;
   customerInputLabel: string;
   customerInputPlaceholder: string;
-  stockAvailable: number;
+  inStock: boolean;
 }
 
-/** Trang chi tiết sản phẩm kèm hộp thanh toán bám dính, chọn ví hoặc QR và thông tin bảo hành. */
+/** Trang chi tiết sản phẩm kèm hộp thanh toán bám dính và trạng thái còn hàng/hết hàng. */
 export function ProductDetailPage({ slug }: { slug: string }) {
   const { user, walletBalanceVnd, refreshMe } = useAuth();
-  const { addItem } = useCart();
   const { navigate } = useRouter();
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,9 +61,11 @@ export function ProductDetailPage({ slug }: { slug: string }) {
 
   const totalVnd = product.priceVnd * quantity;
   const walletEnough = walletBalanceVnd >= totalVnd;
-  const isAvailable = product.saleStatus === 'active';
+  const isActive = product.saleStatus === 'active';
+  const canPurchase = isActive && product.inStock;
 
   const handleCheckout = async () => {
+    if (!canPurchase) return;
     if (!user) {
       navigate('/auth');
       return;
@@ -108,6 +107,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
   };
 
   const handleMobilePrimaryAction = () => {
+    if (!canPurchase) return;
     if (!user) {
       navigate('/auth');
       return;
@@ -123,21 +123,6 @@ export function ProductDetailPage({ slug }: { slug: string }) {
     void handleCheckout();
   };
 
-  const handleAddToCart = () => {
-    addItem({
-      productId: product.id,
-      slug: product.slug,
-      name: product.name,
-      priceVnd: product.priceVnd,
-      quantity,
-      customerInputRequired: product.customerInputRequired,
-      customerInputLabel: product.customerInputLabel,
-      customerInputPlaceholder: product.customerInputPlaceholder,
-      customerInputValue: customerInput.trim(),
-    });
-    showToast(`Đã thêm ${quantity} × "${product.name}" vào giỏ hàng.`);
-  };
-
   return (
     <div className="space-y-4 pb-24 sm:space-y-5 lg:pb-0">
       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
@@ -150,29 +135,34 @@ export function ProductDetailPage({ slug }: { slug: string }) {
       </div>
 
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-3">
-        <div className="space-y-4 sm:space-y-5 lg:col-span-2">
+        <div className="lg:col-span-2">
           <div className="card-surface space-y-5 p-4 sm:p-7">
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                   {product.categoryName}
                 </span>
-                <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 font-semibold text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/15 dark:text-emerald-300">
+                <span className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-0.5 font-semibold text-cyan-700 dark:border-cyan-400/25 dark:bg-cyan-400/15 dark:text-cyan-300">
                   {FULFILLMENT_LABELS[product.fulfillmentMode] ?? product.fulfillmentMode}
                 </span>
-                {(product.fulfillmentMode === 'stock' || product.fulfillmentMode === 'stock_then_supplier') && (
-                  <span className="text-zinc-500 dark:text-zinc-400">
-                    Kho sẵn:{' '}
-                    <strong className="font-price text-zinc-900 dark:text-zinc-100">
-                      {product.stockAvailable}
-                    </strong>
-                  </span>
-                )}
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold ${
+                    product.inStock
+                      ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/15 dark:text-emerald-300'
+                      : 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/25 dark:bg-rose-400/15 dark:text-rose-300'
+                  }`}
+                >
+                  {product.inStock ? (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <XCircle className="h-3.5 w-3.5" />
+                  )}
+                  {product.inStock ? 'Còn hàng' : 'Hết hàng'}
+                </span>
               </div>
               <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50">
                 {product.name}
               </h1>
-              <p className="text-sm text-zinc-600 sm:text-base dark:text-zinc-300">{product.shortDescription}</p>
             </div>
 
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50 px-4 py-3 lg:hidden dark:border-zinc-800 dark:bg-zinc-950/60">
@@ -196,30 +186,6 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                 {product.description || product.shortDescription}
               </p>
             </div>
-
-            <div className="space-y-1.5 rounded-2xl border border-cyan-500/25 bg-cyan-500/5 p-4 dark:border-cyan-400/25 dark:bg-cyan-400/10">
-              <div className="flex items-center gap-2 text-sm font-semibold text-cyan-700 dark:text-cyan-300">
-                <ShieldCheck className="h-4.5 w-4.5" />
-                {formatWarrantySummary(product.warrantyType, product.warrantyDuration)}
-              </div>
-              <p className="text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
-                {product.warrantyTerms || 'Thời hạn bảo hành được chụp và lưu cố định vào đơn hàng ngay khi mua.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {[
-              { icon: Zap, title: '1. Thanh toán', desc: 'Ví nội bộ hoặc quét VietQR khớp tự động.' },
-              { icon: Lock, title: '2. Mã hóa & giao', desc: 'Tài khoản/key lưu AES-256-GCM trong đơn hàng.' },
-              { icon: CheckCircle2, title: '3. Bảo hành 1-1', desc: 'Báo lỗi theo từng món kèm ảnh qua ticket.' },
-            ].map(({ icon: Icon, title, desc }) => (
-              <div key={title} className="card-surface space-y-1.5 p-4">
-                <Icon className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
-                <div className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">{title}</div>
-                <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{desc}</p>
-              </div>
-            ))}
           </div>
         </div>
 
@@ -329,15 +295,16 @@ export function ProductDetailPage({ slug }: { slug: string }) {
             </div>
           )}
 
-          <div className="space-y-2">
-            <button
-              type="button"
-              disabled={!isAvailable || submitting || (paymentMethod === 'wallet' && Boolean(user) && !walletEnough)}
-              onClick={handleCheckout}
-              className="btn-primary min-h-[44px] w-full cursor-pointer py-2.5 text-sm"
-            >
-              {!isAvailable
-                ? 'Sản phẩm đang tạm ngừng'
+          <button
+            type="button"
+            disabled={!canPurchase || submitting || (paymentMethod === 'wallet' && Boolean(user) && !walletEnough)}
+            onClick={handleCheckout}
+            className="btn-primary min-h-[44px] w-full cursor-pointer py-2.5 text-sm"
+          >
+            {!isActive
+              ? 'Sản phẩm đang tạm ngừng'
+              : !product.inStock
+                ? 'Tạm hết hàng'
                 : submitting
                   ? 'Đang tạo đơn...'
                   : !user
@@ -345,23 +312,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                     : paymentMethod === 'wallet'
                       ? 'Thanh toán bằng ví'
                       : 'Tạo mã QR thanh toán'}
-            </button>
-
-            {isAvailable && (
-              <button
-                type="button"
-                onClick={handleAddToCart}
-                className="btn-secondary flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 py-2.5 text-sm"
-              >
-                <ShoppingCart className="h-4 w-4" />
-                Thêm vào giỏ hàng
-              </button>
-            )}
-          </div>
-
-          <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-            Lưu ý: Khi hết nguồn hoặc có sự cố giao dịch, hệ thống sẽ mở ticket để admin xử lý trực tiếp, không tự động hoàn tiền.
-          </p>
+          </button>
         </aside>
       </div>
 
@@ -373,25 +324,16 @@ export function ProductDetailPage({ slug }: { slug: string }) {
               {formatVnd(totalVnd)}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {isAvailable && (
-              <button
-                type="button"
-                onClick={handleAddToCart}
-                aria-label="Thêm vào giỏ hàng"
-                className="btn-secondary flex h-11 w-11 cursor-pointer items-center justify-center"
-              >
-                <ShoppingCart className="h-4.5 w-4.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={!isAvailable || submitting || (paymentMethod === 'wallet' && Boolean(user) && !walletEnough)}
-              onClick={handleMobilePrimaryAction}
-              className="btn-primary h-11 cursor-pointer whitespace-nowrap px-4 text-sm"
-            >
-              {!isAvailable
-                ? 'Tạm ngừng'
+          <button
+            type="button"
+            disabled={!canPurchase || submitting || (paymentMethod === 'wallet' && Boolean(user) && !walletEnough)}
+            onClick={handleMobilePrimaryAction}
+            className="btn-primary h-11 shrink-0 cursor-pointer whitespace-nowrap px-4 text-sm"
+          >
+            {!isActive
+              ? 'Tạm ngừng'
+              : !product.inStock
+                ? 'Hết hàng'
                 : submitting
                   ? 'Đang tạo...'
                   : !user
@@ -399,8 +341,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                     : paymentMethod === 'wallet'
                       ? 'Thanh toán ví'
                       : 'Mua ngay · QR'}
-            </button>
-          </div>
+          </button>
         </div>
       </div>
     </div>

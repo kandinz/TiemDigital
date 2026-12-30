@@ -6,23 +6,21 @@ import {
   ShieldCheck,
   LogOut,
   LogIn,
-  ShoppingCart,
   User,
   Menu,
   X,
   Store,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext.tsx';
-import { useCart } from '../lib/cartContext.tsx';
 import { formatVnd } from '../lib/format.ts';
 import { Link, useRouter } from '../lib/router.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
+import { SupportFloatingWidget } from './SupportFloatingWidget.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 
 /** Khung giao diện cửa hàng với thanh đỉnh kính mờ, menu trượt và thanh điều hướng đáy cho di động. */
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, walletBalanceVnd, signOut } = useAuth();
-  const { totalCount } = useCart();
   const { path } = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -45,15 +43,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
       to: '/',
       active: path === '/' || path.startsWith('/products/'),
       icon: Store,
-      badge: 0,
-    },
-    {
-      key: 'cart',
-      label: 'Giỏ hàng',
-      to: '/cart',
-      active: path === '/cart',
-      icon: ShoppingCart,
-      badge: totalCount,
     },
     {
       key: 'orders',
@@ -61,7 +50,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
       to: '/orders',
       active: path.startsWith('/orders'),
       icon: Package,
-      badge: 0,
     },
     {
       key: 'wallet',
@@ -69,7 +57,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
       to: '/wallet',
       active: path.startsWith('/wallet') || path.startsWith('/pay/'),
       icon: Wallet,
-      badge: 0,
     },
     {
       key: 'account',
@@ -77,7 +64,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
       to: user ? '/account' : '/auth',
       active: path.startsWith('/account') || path.startsWith('/auth') || path.startsWith('/tickets'),
       icon: User,
-      badge: 0,
     },
   ];
 
@@ -117,19 +103,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <ThemeToggle />
-
-            <Link
-              to="/cart"
-              className="relative hidden h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 transition-colors hover:border-cyan-500/50 hover:text-zinc-950 md:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-cyan-400/50"
-              title="Giỏ hàng"
-            >
-              <ShoppingCart className="h-4 w-4" />
-              {totalCount > 0 && (
-                <span className="font-price absolute -right-1.5 -top-1.5 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-cyan-600 px-1 text-[10px] font-bold text-white ring-2 ring-white dark:bg-cyan-400 dark:text-zinc-950 dark:ring-zinc-950">
-                  {totalCount}
-                </span>
-              )}
-            </Link>
 
             {user ? (
               <>
@@ -262,35 +235,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 py-4 sm:px-6 sm:py-7">{children}</main>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 pt-4 pb-24 sm:px-6 sm:py-7 md:pb-7">{children}</main>
 
-      <footer className="border-t border-zinc-200/80 bg-white/70 dark:border-zinc-800/80 dark:bg-zinc-950/80">
-        <div className="mx-auto grid max-w-7xl gap-6 px-4 py-8 pb-24 text-sm text-zinc-600 sm:grid-cols-[1.5fr_1fr] sm:items-center sm:px-6 md:pb-8 dark:text-zinc-400">
-          <div className="space-y-2.5">
-            <BrandLogo subtitle="Tài khoản & bản quyền số" />
-            <p className="max-w-md text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              Hệ thống bán sản phẩm số, tài khoản AI và key bản quyền minh bạch giá vốn, sổ cái ví bất biến và bảo hành rõ từng món.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium sm:justify-end">
-            <Link to="/legal/terms" className="hover:text-cyan-600 dark:hover:text-cyan-400">
-              Điều khoản &amp; Chủ quản
-            </Link>
-            <Link to="/legal/privacy" className="hover:text-cyan-600 dark:hover:text-cyan-400">
-              Chính sách bảo mật
-            </Link>
-            <Link to="/legal/warranty" className="hover:text-cyan-600 dark:hover:text-cyan-400">
-              Bảo hành &amp; Khiếu nại
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <SupportFloatingWidget />
 
       <nav
         aria-label="Điều hướng di động"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/90 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden dark:border-zinc-800/90 dark:bg-zinc-950/95"
       >
-        <div className="grid grid-cols-5">
+        <div className="grid grid-cols-4">
           {bottomTabs.map((tab) => {
             const Icon = tab.icon;
             return (
@@ -309,14 +262,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     className="absolute top-0 h-0.5 w-6 rounded-full bg-cyan-500 dark:bg-cyan-400"
                   />
                 )}
-                <span className="relative flex items-center justify-center">
-                  <Icon className="h-5 w-5" />
-                  {tab.badge > 0 && (
-                    <span className="font-price absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-cyan-600 px-1 text-[9px] font-bold text-white ring-2 ring-white dark:bg-cyan-400 dark:text-zinc-950 dark:ring-zinc-950">
-                      {tab.badge > 99 ? '99+' : tab.badge}
-                    </span>
-                  )}
-                </span>
+                <Icon className="h-5 w-5" />
                 <span>{tab.label}</span>
               </Link>
             );

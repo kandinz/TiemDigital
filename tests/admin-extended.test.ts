@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { registerBuiltinAdapters } from '../workers/suppliers/adapters/builtin.ts';
-import { decryptSecret } from '../workers/lib/crypto.ts';
-import { Browser } from './helpers/client.ts';
+import { decryptSecret, encryptSecret } from '../workers/lib/crypto.ts';
+import { Browser, send } from './helpers/client.ts';
 import { FakeHub } from './helpers/fakeHub.ts';
 import { createTestContext, type TestContext } from './helpers/testEnv.ts';
 
@@ -137,5 +137,153 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
     const created = (await createRes.json()) as { id: string };
     const delRes = await admin.send(`/api/admin/suppliers/${created.id}`, { method: 'DELETE' });
     expect(delRes.status).toBe(200);
+  });
+
+  it('manages categories CRUD, priority reordering, visibility, and delete protection', async () => {
+    const listRes = await admin.send('/api/admin/categories');
+    expect(listRes.status).toBe(200);
+    const listData = (await listRes.json()) as {
+      categories: Array<{ id: string; slug: string; productCount: number; sortOrder: number }>;
+    };
+    expect(listData.categories.length).toBeGreaterThanOrEqual(4);
+    expect(listData.categories.find((c) => c.id === 'cat_ai')?.productCount).toBeGreaterThanOrEqual(1);
+
+    const createRes = await admin.sendJson('POST', '/api/admin/categories', {
+      name: 'VPN & Bảo mật',
+      slug: 'vpn-bao-mat',
+      description: 'Tài khoản VPN tốc độ cao',
+      defaultMarginPct: 25,
+      isActive: true,
+    });
+    expect(createRes.status).toBe(201);
+    const { id: newCatId } = (await createRes.json()) as { id: string };
+
+    const dupRes = await admin.sendJson('POST', '/api/admin/categories', {
+      name: 'Duplicate',
+      slug: 'vpn-bao-mat',
+    });
+    expect(dupRes.status).toBe(409);
+
+    const orderedIds = [
+      'cat_media',
+      newCatId,
+      ...listData.categories.map((c) => c.id).filter((id) => id !== 'cat_media' && id !== newCatId),
+    ];
+    const reorderRes = await admin.sendJson('PUT', '/api/admin/categories/reorder', { orderedIds });
+    expect(reorderRes.status).toBe(200);
+
+    const pubCats = (await (await send(ctx, '/api/catalog/categories')).json()) as {
+      categories: Array<{ id: string; sortOrder: number }>;
+    };
+    expect(pubCats.categories[0].id).toBe('cat_media');
+    expect(pubCats.categories[1].id).toBe(newCatId);
+
+    const pubProds = (await (await send(ctx, '/api/catalog/products')).json()) as {
+      products: Array<{ categoryId: string }>;
+    };
+    expect(pubProds.products[0].categoryId).toBe('cat_media');
+
+    const hideRes = await admin.sendJson('PUT', `/api/admin/categories/${newCatId}`, { isActive: false });
+    expect(hideRes.status).toBe(200);
+    const pubCatsAfterHide = (await (await send(ctx, '/api/catalog/categories')).json()) as {
+      categories: Array<{ id: string }>;
+    };
+    expect(pubCatsAfterHide.categories.some((c) => c.id === newCatId)).toBe(false);
+
+    const hideAiRes = await admin.sendJson('PUT', '/api/admin/categories/cat_ai', { isActive: false });
+    expect(hideAiRes.status).toBe(200);
+    const pubProdsAfterHide = (await (await send(ctx, '/api/catalog/products')).json()) as {
+      products: Array<{ categoryId: string }>;
+    };
+    expect(pubProdsAfterHide.products.some((p) => p.categoryId === 'cat_ai')).toBe(false);
+
+    const delNonEmpty = await admin.send('/api/admin/categories/cat_ai', { method: 'DELETE' });
+    expect(delNonEmpty.status).toBe(409);
+
+    const delEmpty = await admin.send(`/api/admin/categories/${newCatId}`, { method: 'DELETE' });
+    expect(delEmpty.status).toBe(200);
+  });
+
+  it('exposes boolean inStock without leaking stock counts in public catalog', async () => {
+    const listRes = await send(ctx, '/api/catalog/products');
+    expect(listRes.status).toBe(200);
+    const rawList = await listRes.text();
+    expect(rawList).not.toContain('stockAvailable');
+    expect(rawList).not.toContain('stock_available');
+
+    const parsedList = JSON.parse(rawList) as {
+      products: Array<{ id: string; slug: string; inStock: boolean }>;
+    };
+    expect(parsedList.products.find((p) => p.id === 'prod_chatgpt_plus')?.inStock).toBe(false);
+    expect(parsedList.products.find((p) => p.id === 'prod_canva_pro_upgrade')?.inStock).toBe(true);
+
+    const detailBeforeRes = await send(ctx, '/api/catalog/products/chatgpt-plus-1-thang-cap-san');
+    const rawDetailBefore = await detailBeforeRes.text();
+    expect(rawDetailBefore).not.toContain('stockAvailable');
+    expect(rawDetailBefore).not.toContain('stock_available');
+    expect((JSON.parse(rawDetailBefore) as { product: { inStock: boolean } }).product.inStock).toBe(false);
+
+    await ctx.env.DB.prepare(
+      `INSERT INTO stock_items (id, product_id, payload_encrypted, cost_vnd, status, created_at)
+       VALUES ('stk_test_in_stock', 'prod_chatgpt_plus', ?1, 280000, 'available', ?2)`,
+    )
+      .bind(await encryptSecret('user@test.com|pw', ctx.env.DELIVERY_KEY), Date.now())
+      .run();
+
+    const detailAfter = (await (
+      await send(ctx, '/api/catalog/products/chatgpt-plus-1-thang-cap-san')
+    ).json()) as { product: { inStock: boolean } };
+    expect(detailAfter.product.inStock).toBe(true);
+  });
+
+  it('validates, normalizes, preserves, and publicly exposes support links', async () => {
+    const badRes = await admin.sendJson('PUT', '/api/admin/settings', {
+      defaultMarginPct: 15,
+      usdVndRate: 25500,
+      idrVndRate: 1.65,
+      minTopupVnd: 10000,
+      maxTopupVnd: 5000000,
+      supportZaloUrl: 'javascript:alert(1)',
+    });
+    expect(badRes.status).toBe(400);
+
+    const saveRes = await admin.sendJson('PUT', '/api/admin/settings', {
+      defaultMarginPct: 15,
+      usdVndRate: 25500,
+      idrVndRate: 1.65,
+      minTopupVnd: 10000,
+      maxTopupVnd: 5000000,
+      supportZaloUrl: 'https://zalo.me/0901234567',
+      supportTelegramUrl: '@tiemdigital_support',
+      supportMessengerUrl: 'https://m.me/tiemdigital',
+    });
+    expect(saveRes.status).toBe(200);
+
+    const pubSupport = (await (await send(ctx, '/api/catalog/support')).json()) as {
+      support: { zaloUrl: string; telegramUrl: string; messengerUrl: string };
+    };
+    expect(pubSupport.support).toEqual({
+      zaloUrl: 'https://zalo.me/0901234567',
+      telegramUrl: 'https://t.me/tiemdigital_support',
+      messengerUrl: 'https://m.me/tiemdigital',
+    });
+
+    const partialUpdate = await admin.sendJson('PUT', '/api/admin/settings', {
+      defaultMarginPct: 20,
+      usdVndRate: 25800,
+      idrVndRate: 1.65,
+      minTopupVnd: 10000,
+      maxTopupVnd: 5000000,
+    });
+    expect(partialUpdate.status).toBe(200);
+
+    const pubSupportAfter = (await (await send(ctx, '/api/catalog/support')).json()) as {
+      support: { zaloUrl: string; telegramUrl: string; messengerUrl: string };
+    };
+    expect(pubSupportAfter.support).toEqual({
+      zaloUrl: 'https://zalo.me/0901234567',
+      telegramUrl: 'https://t.me/tiemdigital_support',
+      messengerUrl: 'https://m.me/tiemdigital',
+    });
   });
 });

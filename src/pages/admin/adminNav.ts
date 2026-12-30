@@ -2,6 +2,7 @@ import {
   Activity,
   Box,
   CreditCard,
+  FolderTree,
   Landmark,
   Layers,
   LayoutDashboard,
@@ -75,6 +76,12 @@ export const ADMIN_NAV_GROUPS: ReadonlyArray<AdminNavGroup> = [
         label: 'Sản phẩm',
         icon: Box,
         keywords: 'products san pham danh muc gia ban margin offer',
+      },
+      {
+        to: '/admin/categories',
+        label: 'Danh mục',
+        icon: FolderTree,
+        keywords: 'categories danh muc uu tien vi tri sap xep thu tu',
       },
       {
         to: '/admin/stock',

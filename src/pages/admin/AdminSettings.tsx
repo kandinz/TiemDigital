@@ -10,9 +10,12 @@ interface SystemSettingsPayload {
   idrVndRate: number;
   minTopupVnd: number;
   maxTopupVnd: number;
+  supportZaloUrl: string;
+  supportTelegramUrl: string;
+  supportMessengerUrl: string;
 }
 
-/** Trang cài đặt hệ thống: tỷ giá quy đổi NCC (USD/IDR -> VNĐ), biên lãi mặc định và hạn mức nạp ví. */
+/** Trang cài đặt hệ thống: tỷ giá quy đổi NCC (USD/IDR -> VNĐ), biên lãi mặc định, hạn mức nạp ví và kênh hỗ trợ. */
 export function AdminSettings() {
   const [form, setForm] = useState<SystemSettingsPayload | null>(null);
   const [saving, setSaving] = useState(false);
@@ -22,7 +25,12 @@ export function AdminSettings() {
     setError(null);
     try {
       const res = await apiRequest<{ settings: SystemSettingsPayload }>('/api/admin/settings');
-      setForm(res.settings);
+      setForm({
+        ...res.settings,
+        supportZaloUrl: res.settings.supportZaloUrl ?? '',
+        supportTelegramUrl: res.settings.supportTelegramUrl ?? '',
+        supportMessengerUrl: res.settings.supportMessengerUrl ?? '',
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không tải được cấu hình hệ thống');
     }
@@ -37,10 +45,13 @@ export function AdminSettings() {
     if (!form) return;
     setSaving(true);
     try {
-      await apiRequest('/api/admin/settings', {
+      const res = await apiRequest<{ settings: SystemSettingsPayload }>('/api/admin/settings', {
         method: 'PUT',
         body: JSON.stringify(form),
       });
+      if (res?.settings) {
+        setForm(res.settings);
+      }
       showToast('Đã lưu cấu hình hệ thống.');
     } catch (err) {
       showError(err);
@@ -53,7 +64,7 @@ export function AdminSettings() {
     <>
       <PageHeader
         title="Cài đặt hệ thống"
-        description="Quản lý tỷ giá quy đổi nhà cung cấp, biên lợi nhuận mặc định và hạn mức nạp ví."
+        description="Quản lý tỷ giá quy đổi nhà cung cấp, biên lợi nhuận mặc định, hạn mức nạp ví và kênh hỗ trợ."
       />
 
       {error && <LoadError message={error} onRetry={() => void load()} />}
@@ -136,6 +147,49 @@ export function AdminSettings() {
                   value={form.maxTopupVnd}
                   onChange={(e) => setForm({ ...form, maxTopupVnd: Number(e.target.value) || 0 })}
                   className="input-field font-mono-num"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className={`${ADMIN_CARD_CLASS} space-y-4 p-5 sm:p-6`}>
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                Kênh hỗ trợ khách hàng
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Các đường dẫn hiển thị trong nút hỗ trợ nổi ở góc dưới phải cửa hàng. Kênh để trống sẽ tự ẩn; mục Ticket luôn sẵn có.
+              </p>
+            </div>
+            <div className="space-y-3.5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-500">Đường dẫn Zalo</label>
+                <input
+                  type="url"
+                  value={form.supportZaloUrl}
+                  onChange={(e) => setForm({ ...form, supportZaloUrl: e.target.value })}
+                  placeholder="https://zalo.me/0901234567"
+                  className="input-field"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-500">Telegram</label>
+                <input
+                  type="text"
+                  value={form.supportTelegramUrl}
+                  onChange={(e) => setForm({ ...form, supportTelegramUrl: e.target.value })}
+                  placeholder="https://t.me/tiemdigital hoặc @tiemdigital"
+                  className="input-field"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-500">Đường dẫn Messenger</label>
+                <input
+                  type="url"
+                  value={form.supportMessengerUrl}
+                  onChange={(e) => setForm({ ...form, supportMessengerUrl: e.target.value })}
+                  placeholder="https://m.me/tiemdigital"
+                  className="input-field"
                 />
               </div>
             </div>

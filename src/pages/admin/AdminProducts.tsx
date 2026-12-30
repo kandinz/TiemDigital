@@ -19,6 +19,7 @@ import {
   formatVnd,
   slugifyVietnamese,
 } from '../../lib/format.ts';
+import { Link } from '../../lib/router.tsx';
 import { showError, showToast } from '../../lib/toast.ts';
 import { useAdminContext } from './AdminLayout.tsx';
 import {
@@ -134,10 +135,6 @@ export function AdminProducts() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
-
-  const [catModalOpen, setCatModalOpen] = useState(false);
-  const [editingCatId, setEditingCatId] = useState<string | null>(null);
-  const [catForm, setCatForm] = useState({ name: '', slug: '', description: '', defaultMarginPct: '15' });
 
   const [offerProduct, setOfferProduct] = useState<AdminProduct | null>(null);
   const [newOffer, setNewOffer] = useState({
@@ -280,36 +277,6 @@ export function AdminProducts() {
     }
   };
 
-  const handleSaveCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const payload = {
-        name: catForm.name.trim(),
-        slug: catForm.slug.trim(),
-        description: catForm.description.trim(),
-        defaultMarginPct: Number(catForm.defaultMarginPct) || 0,
-      };
-      if (editingCatId) {
-        await apiRequest(`/api/admin/products/categories/${editingCatId}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
-        showToast('Đã cập nhật danh mục.');
-      } else {
-        await apiRequest('/api/admin/products/categories', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        showToast('Đã tạo danh mục mới.');
-      }
-      setEditingCatId(null);
-      setCatForm({ name: '', slug: '', description: '', defaultMarginPct: '15' });
-      await load();
-    } catch (err) {
-      showError(err);
-    }
-  };
-
   const handleAddOffer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!offerProduct) return;
@@ -369,17 +336,9 @@ export function AdminProducts() {
         title="Sản phẩm & nguồn NCC"
         description="Quản lý danh mục, giá bán, chính sách bảo hành và liên kết nhiều nhà cung cấp theo độ ưu tiên."
       >
-        <button
-          type="button"
-          onClick={() => {
-            setEditingCatId(null);
-            setCatForm({ name: '', slug: '', description: '', defaultMarginPct: '15' });
-            setCatModalOpen(true);
-          }}
-          className={ROW_BUTTON_CLASS}
-        >
+        <Link to="/admin/categories" className={ROW_BUTTON_CLASS}>
           <FolderPlus className="h-3.5 w-3.5" /> Danh mục ({categories.length})
-        </button>
+        </Link>
         <button
           type="button"
           onClick={openCreate}
@@ -749,81 +708,6 @@ export function AdminProducts() {
               </button>
             </div>
           </form>
-        </Modal>
-      )}
-
-      {catModalOpen && (
-        <Modal title="Quản lý danh mục sản phẩm" onClose={() => setCatModalOpen(false)} size="lg">
-          <div className="space-y-5">
-            <form onSubmit={handleSaveCategory} className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <input
-                required
-                value={catForm.name}
-                onChange={(e) =>
-                  setCatForm((prev) => ({
-                    ...prev,
-                    name: e.target.value,
-                    slug: editingCatId ? prev.slug : slugifyVietnamese(e.target.value),
-                  }))
-                }
-                placeholder="Tên danh mục"
-                className="input-field"
-              />
-              <input
-                required
-                value={catForm.slug}
-                onChange={(e) => setCatForm({ ...catForm, slug: e.target.value })}
-                placeholder="slug-danh-muc"
-                className="input-field font-mono-num"
-              />
-              <input
-                value={catForm.description}
-                onChange={(e) => setCatForm({ ...catForm, description: e.target.value })}
-                placeholder="Mô tả ngắn"
-                className="input-field"
-              />
-              <div className="flex gap-2">
-                <input
-                  type="number"
-                  value={catForm.defaultMarginPct}
-                  onChange={(e) => setCatForm({ ...catForm, defaultMarginPct: e.target.value })}
-                  placeholder="% lãi"
-                  className="input-field font-mono-num w-28"
-                />
-                <button type="submit" className="btn-primary flex-1 cursor-pointer px-3 py-2 text-sm">
-                  {editingCatId ? 'Cập nhật' : 'Thêm'}
-                </button>
-              </div>
-            </form>
-
-            <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
-              {categories.map((cat) => (
-                <div key={cat.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-                  <div>
-                    <div className="font-semibold">{cat.name}</div>
-                    <div className="font-mono-num text-xs text-zinc-500">
-                      {cat.slug} · Lãi mặc định: {cat.defaultMarginPct ?? 15}%
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingCatId(cat.id);
-                      setCatForm({
-                        name: cat.name,
-                        slug: cat.slug,
-                        description: cat.description ?? '',
-                        defaultMarginPct: String(cat.defaultMarginPct ?? 15),
-                      });
-                    }}
-                    className={ROW_BUTTON_CLASS}
-                  >
-                    <Pencil className="h-3.5 w-3.5" /> Sửa
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
         </Modal>
       )}
 
