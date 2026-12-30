@@ -6,6 +6,28 @@ export function formatVnd(amount: number): string {
   return `${Math.round(amount).toLocaleString('vi-VN')}₫`;
 }
 
+/** Định dạng giá gốc ngoại tệ (USD/USDT/IDR); trả về null nếu là VND hoặc chưa có dữ liệu. */
+export function formatOriginalPrice(
+  amount: number | null | undefined,
+  currency: string | null | undefined,
+): string | null {
+  if (amount === null || amount === undefined || !Number.isFinite(amount) || amount <= 0 || !currency) {
+    return null;
+  }
+  const cur = currency.trim().toUpperCase();
+  if (!cur || cur === 'VND' || cur === 'VNĐ') {
+    return null;
+  }
+  if (cur === 'USD' || cur === 'USDT') {
+    const formatted = amount.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: amount < 100 ? 4 : 2,
+    });
+    return `$${formatted} ${cur}`;
+  }
+  return `${Math.round(amount).toLocaleString('en-US')} ${cur}`;
+}
+
 export function formatCompactVnd(amount: number): string {
   const abs = Math.abs(amount);
   const sign = amount < 0 ? '-' : '';
@@ -210,6 +232,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   product_deleted: 'Xóa sản phẩm',
   product_price_approved: 'Duyệt giá sản phẩm',
   product_auto_paused: 'Tự động tạm dừng SP',
+  product_out_of_stock: 'Tự động hết hàng (NCC hết)',
+  product_supplier_fallback_active: 'Chuyển sang NCC dự phòng',
+  product_supplier_restocked: 'Mở bán lại (NCC có hàng)',
+  product_offers_updated: 'Cập nhật nguồn NCC',
   category_created: 'Tạo danh mục',
   category_updated: 'Cập nhật danh mục',
   category_reordered: 'Sắp xếp thứ tự danh mục',

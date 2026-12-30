@@ -81,13 +81,27 @@ function withQueryAuth(spec: RestSupplierSpec, ctx: SupplierAdapterContext, path
   return `${url}${sep}${encodeURIComponent(spec.authKeyName)}=${encodeURIComponent(ctx.apiKey)}`;
 }
 
+/** Phân tích giá trị số an toàn từ JSON NCC (bỏ ký tự $ và khoảng trắng đầu/cuối). */
+function parseNumeric(value: unknown): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : Number.NaN;
+  }
+  if (typeof value === 'string') {
+    const cleaned = value.trim().replace(/^\$\s*/, '').replace(/,/g, '');
+    if (!cleaned) return Number.NaN;
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? num : Number.NaN;
+  }
+  return Number.NaN;
+}
+
 function extractUnitPriceAndCurrency(
   item: Record<string, unknown>,
   defaultCurrency: string,
   rootCurrency?: string,
-): { originalPrice: number; currency: string } {
+): { originalPrice: number; currency: string; originalPriceUsd: number | null; explicitVndPrice: number } {
   const priceObj = item.price && typeof item.price === 'object' ? (item.price as Record<string, unknown>) : null;
-  const rawPrice = Number(
+  const rawPrice = parseNumeric(
     priceObj?.amount ??
       item.price_vnd ??
       item.price_usd ??
@@ -97,8 +111,7 @@ function extractUnitPriceAndCurrency(
       item.list_price ??
       item.base_price ??
       item.price ??
-      item.priceFrom ??
-      0,
+      item.priceFrom,
   );
   const currency = String(
     priceObj?.currency ??
@@ -106,17 +119,108 @@ function extractUnitPriceAndCurrency(
       item.currency ??
       rootCurrency ??
       (item.price_vnd !== undefined ? 'VND' : item.price_usd !== undefined ? 'USD' : defaultCurrency),
-  ).toUpperCase();
-  return { originalPrice: Number.isFinite(rawPrice) ? rawPrice : 0, currency };
+  )
+    .trim()
+    .toUpperCase();
+  const originalPrice = Number.isFinite(rawPrice) ? rawPrice : 0;
+
+  const explicitUsd = parseNumeric(item.price_usd ?? item.priceUsd ?? item.usd_price ?? item.usdPrice);
+  const originalPriceUsd =
+    currency === 'USD' || currency === 'USDT'
+      ? originalPrice > 0
+        ? originalPrice
+        : null
+      : Number.isFinite(explicitUsd) && explicitUsd > 0
+        ? explicitUsd
+        : null;
+
+  const explicitVnd =
+    currency === 'VND' || currency === 'VNĐ'
+      ? originalPrice
+      : parseNumeric(item.price_vnd ?? item.priceVnd);
+  const explicitVndPrice = Number.isFinite(explicitVnd) && explicitVnd > 0 ? explicitVnd : 0;
+
+  return { originalPrice, currency, originalPriceUsd, explicitVndPrice };
 }
 
-function extractStock(item: Record<string, unknown>): number | null {
-  const availability = item.availability as Record<string, unknown> | undefined;
-  const stats = item.stats as Record<string, unknown> | undefined;
-  const candidate = availability?.available ?? stats?.available ?? item.stock ?? item.quantity ?? item.available_stock;
-  if (candidate === undefined || candidate === null) return null;
-  const num = Number(candidate);
-  return Number.isFinite(num) ? Math.max(0, Math.floor(num)) : null;
+function extractStockAndAvailability(item: Record<string, unknown>): {
+  stockCount: number | null;
+  available: boolean;
+} {
+  const availability =
+    item.availability && typeof item.availability === 'object'
+      ? (item.availability as Record<string, unknown>)
+      : undefined;
+  const stats =
+    item.stats && typeof item.stats === 'object' ? (item.stats as Record<string, unknown>) : undefined;
+
+  const statusLower = String(item.status ?? '').trim().toLowerCase();
+  const explicitlyOutOfStock =
+    item.in_stock === false ||
+    item.inStock === false ||
+    item.out_of_stock === true ||
+    item.outOfStock === true ||
+    item.is_available === false ||
+    statusLower === 'out_of_stock';
+
+  const candidates = [
+    availability?.count,
+    availability?.stock,
+    availability?.available,
+    stats?.available,
+    stats?.stock,
+    item.stock_count,
+    item.stockCount,
+    item.stock,
+    item.available_stock,
+    item.availableStock,
+    item.quantity,
+    item.qty,
+    item.remaining,
+  ];
+
+  let stockCount: number | null = null;
+  let availableFromFlag: boolean | null = null;
+
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate === null || candidate === '') continue;
+    if (typeof candidate === 'boolean') {
+      if (availableFromFlag === null) {
+        availableFromFlag = candidate;
+      }
+      continue;
+    }
+    const num = parseNumeric(candidate);
+    if (Number.isFinite(num)) {
+      stockCount = Math.max(0, Math.floor(num));
+      break;
+    }
+  }
+
+  let available: boolean;
+  if (explicitlyOutOfStock) {
+    available = false;
+  } else if (stockCount !== null) {
+    available = stockCount > 0;
+  } else if (availableFromFlag !== null) {
+    available = availableFromFlag;
+  } else {
+    available = true;
+  }
+
+  if (!available) {
+    return { stockCount: 0, available: false };
+  }
+  return { stockCount, available: true };
+}
+
+function pickNonEmptyString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return undefined;
 }
 
 function parseOrderPayload(
@@ -208,7 +312,7 @@ export function createRestSupplierAdapter(spec: RestSupplierSpec): SupplierAdapt
   const listCatalog = async (ctx: SupplierAdapterContext): Promise<SupplierCatalogItem[]> => {
     const url = withQueryAuth(spec, ctx, spec.productsPath);
     const headers = buildAuth(spec, ctx);
-    const data = await fetchSupplierJson(url, { headers });
+    const data = await fetchSupplierJson(url, { headers }, ctx.timeoutMs ?? 15_000);
     const items = asArray(data, ['products', 'services', 'items', 'data']);
     const rootCurrency = typeof data.walletCurrency === 'string' && data.walletCurrency.trim()
       ? data.walletCurrency.trim()
@@ -218,16 +322,33 @@ export function createRestSupplierAdapter(spec: RestSupplierSpec): SupplierAdapt
     for (const item of items) {
       const id = item.id ?? item.productId ?? item.service_id ?? item._id;
       if (id === undefined || id === null) continue;
-      const { originalPrice, currency } = extractUnitPriceAndCurrency(item, spec.defaultCurrency, rootCurrency);
-      if (originalPrice <= 0) continue;
-      const stockCount = extractStock(item);
-      const available = stockCount !== null ? stockCount > 0 : item.in_stock !== false;
+      const { originalPrice, currency, originalPriceUsd, explicitVndPrice } = extractUnitPriceAndCurrency(
+        item,
+        spec.defaultCurrency,
+        rootCurrency,
+      );
+      if (originalPrice <= 0 && explicitVndPrice <= 0 && !originalPriceUsd) continue;
+      const { stockCount, available } = extractStockAndAvailability(item);
+      const costVnd =
+        explicitVndPrice > 0
+          ? Math.round(explicitVndPrice)
+          : convertToVnd(
+              originalPrice > 0 ? originalPrice : (originalPriceUsd ?? 0),
+              originalPrice > 0 ? currency : 'USD',
+              ctx.usdVndRate,
+              ctx.idrVndRate,
+            );
+      const storedOriginalPrice = originalPriceUsd ?? originalPrice;
+      const storedCurrency = originalPriceUsd ? (currency === 'USDT' ? 'USDT' : 'USD') : currency;
       catalog.push({
         externalProductId: String(id),
         name: String(item.name ?? item.product_name ?? item.title ?? id),
-        costVnd: convertToVnd(originalPrice, currency, ctx.usdVndRate, ctx.idrVndRate),
-        originalPrice,
-        currency,
+        shortDescription: pickNonEmptyString(item.short_description, item.shortDescription, item.summary),
+        description: pickNonEmptyString(item.description, item.desc, item.details, item.note),
+        costVnd,
+        originalPrice: storedOriginalPrice,
+        currency: storedCurrency,
+        originalPriceUsd,
         stockCount,
         available,
         deliveryType: typeof item.delivery_type === 'string' ? item.delivery_type : undefined,
@@ -257,15 +378,18 @@ export function createRestSupplierAdapter(spec: RestSupplierSpec): SupplierAdapt
         return {
           available: found.available,
           costVnd: found.costVnd,
-          stockCount: found.stockCount,
-          currency: 'VND',
+          originalPrice: found.originalPrice,
+          currency: found.currency,
+          stockCount: found.available ? found.stockCount : 0,
+          externalProductName: found.name,
         };
       } catch (error) {
         return {
           available: false,
           costVnd: 0,
           stockCount: null,
-          currency: 'VND',
+          currency: spec.defaultCurrency,
+          transientError: true,
           error: error instanceof Error ? error.message : String(error),
         };
       }

@@ -5,6 +5,9 @@ export interface SupplierQuoteResult {
   costVnd: number;
   stockCount: number | null;
   currency: string;
+  originalPrice?: number;
+  externalProductName?: string;
+  transientError?: boolean;
   error?: string;
 }
 
@@ -38,9 +41,12 @@ export interface SupplierOrderResult {
 export interface SupplierCatalogItem {
   externalProductId: string;
   name: string;
+  shortDescription?: string;
+  description?: string;
   costVnd: number;
   originalPrice: number;
   currency: string;
+  originalPriceUsd?: number | null;
   stockCount: number | null;
   available: boolean;
   deliveryType?: string;
@@ -51,6 +57,7 @@ export interface SupplierAdapterContext {
   apiKey: string;
   usdVndRate?: number;
   idrVndRate?: number;
+  timeoutMs?: number;
 }
 
 /**

@@ -13,7 +13,7 @@ function computeProductInStock(row: Record<string, unknown>): boolean {
   }
   const mode = String(row.fulfillment_mode ?? '');
   const stockAvailable = Number(row.stock_available ?? 0);
-  const activeOffersTotal = Number(row.active_offers_total ?? 0);
+  const offersTotal = Number(row.offers_total ?? 0);
   const activeOffersInStock = Number(row.active_offers_in_stock ?? 0);
 
   if (mode === 'stock') {
@@ -23,7 +23,7 @@ function computeProductInStock(row: Record<string, unknown>): boolean {
     return stockAvailable > 0 || activeOffersInStock > 0;
   }
   if (mode === 'supplier') {
-    return activeOffersTotal === 0 ? true : activeOffersInStock > 0;
+    return offersTotal === 0 ? true : activeOffersInStock > 0;
   }
   return true;
 }
@@ -125,7 +125,7 @@ catalogRoutes.get('/products', async (c) => {
            p.sale_status, p.warranty_type, p.warranty_duration, p.warranty_terms,
            p.customer_input_required, p.customer_input_label, p.customer_input_placeholder,
            (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available,
-           (SELECT COUNT(*) FROM product_offers o JOIN suppliers sup ON sup.id = o.supplier_id WHERE o.product_id = p.id AND o.is_active = 1 AND sup.is_active = 1) AS active_offers_total,
+           (SELECT COUNT(*) FROM product_offers o WHERE o.product_id = p.id) AS offers_total,
            (SELECT COUNT(*) FROM product_offers o JOIN suppliers sup ON sup.id = o.supplier_id WHERE o.product_id = p.id AND o.is_active = 1 AND sup.is_active = 1 AND (o.stock_count IS NULL OR o.stock_count > 0)) AS active_offers_in_stock
     FROM products p
     JOIN categories c ON c.id = p.category_id
@@ -185,7 +185,7 @@ catalogRoutes.get('/products/:slug', async (c) => {
             p.sale_status, p.warranty_type, p.warranty_duration, p.warranty_terms,
             p.customer_input_required, p.customer_input_label, p.customer_input_placeholder,
             (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available,
-            (SELECT COUNT(*) FROM product_offers o JOIN suppliers sup ON sup.id = o.supplier_id WHERE o.product_id = p.id AND o.is_active = 1 AND sup.is_active = 1) AS active_offers_total,
+            (SELECT COUNT(*) FROM product_offers o WHERE o.product_id = p.id) AS offers_total,
             (SELECT COUNT(*) FROM product_offers o JOIN suppliers sup ON sup.id = o.supplier_id WHERE o.product_id = p.id AND o.is_active = 1 AND sup.is_active = 1 AND (o.stock_count IS NULL OR o.stock_count > 0)) AS active_offers_in_stock
      FROM products p
      JOIN categories c ON c.id = p.category_id

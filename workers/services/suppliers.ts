@@ -4,9 +4,15 @@ import { decryptSecret, encryptSecret } from '../lib/crypto.ts';
 import { evaluatePriceUpdate } from '../lib/pricing.ts';
 import { getSetting } from '../lib/settings.ts';
 import { calculateWarrantyExpiresAt } from '../lib/warranty.ts';
-import { getSupplierAdapter } from '../suppliers/registry.ts';
+import {
+  getSupplierAdapter,
+  type SupplierCatalogItem,
+  type SupplierQuoteResult,
+} from '../suppliers/registry.ts';
 import { recordAuditLog } from './audit.ts';
 import { sendAdminTelegramAlert } from './notifications.ts';
+
+export const AUTO_SUPPLIER_OOS_REASON = 'No supplier offer currently has available stock';
 
 const POLL_BACKOFF_MINUTES = [1, 2, 5, 10, 30];
 const MAX_POLL_DURATION_MS = 24 * 60 * 60 * 1000;
@@ -31,8 +37,11 @@ export interface ProductOfferRow {
   product_id: string;
   supplier_id: string;
   external_product_id: string;
+  external_product_name: string;
   priority: number;
   cost_vnd: number;
+  original_price: number | null;
+  original_currency: string | null;
   stock_count: number | null;
   is_active: number;
 }
@@ -177,7 +186,7 @@ export async function purchaseFromOffers(
 
   const offersRes = await db
     .prepare(
-      `SELECT o.*, s.code AS supplier_code, s.adapter_key, s.capability_group,
+      `SELECT o.*, s.code AS supplier_code, s.name AS supplier_name, s.adapter_key, s.capability_group,
               s.base_url, s.api_key_encrypted, s.balance_vnd,
               s.low_balance_threshold_vnd, s.retry_on_timeout, s.is_active AS supplier_active
        FROM product_offers o
@@ -189,6 +198,7 @@ export async function purchaseFromOffers(
     .all<
       ProductOfferRow & {
         supplier_code: string;
+        supplier_name: string;
         adapter_key: string;
         capability_group: SupplierCapabilityGroup;
         base_url: string;
@@ -199,7 +209,15 @@ export async function purchaseFromOffers(
       }
     >();
 
-  const usdVndRate = await getSetting<number>(db, 'pricing.usd_vnd_rate', 25_500);
+  const [usdVndRate, idrVndRate] = await Promise.all([
+    getSetting<number>(db, 'pricing.usd_vnd_rate', 25_500),
+    getSetting<number>(db, 'pricing.idr_vnd_rate', 1.65),
+  ]);
+
+  let primaryUnavailable = false;
+  let anyOfferAvailable = false;
+  let deliveredFromBackupOffer: { priority: number; supplierName: string; stockCount: number | null; costVnd: number } | null = null;
+  let sawTransientQuoteError = false;
 
   // Bước 1: Duyệt từng nguồn NCC theo priority từ cao xuống thấp.
   for (let idx = 0; idx < offersRes.results.length && remaining > 0; idx += 1) {
@@ -213,14 +231,62 @@ export async function purchaseFromOffers(
     const apiKey = offer.api_key_encrypted
       ? await decryptSecret(offer.api_key_encrypted, env.DELIVERY_KEY)
       : '';
-    const ctx = { baseUrl: offer.base_url, apiKey, usdVndRate };
+    const ctx = { baseUrl: offer.base_url, apiKey, usdVndRate, idrVndRate };
 
     // Bước 2: Kiểm tra giá vốn, tồn kho và số dư ví NCC ngay trước khi đặt mua.
     const quote = await adapter.quoteProduct(ctx, offer.external_product_id);
+    const isTransient = Boolean(
+      quote.transientError || (!quote.available && quote.stockCount === null && quote.error),
+    );
+    if (isTransient) {
+      sawTransientQuoteError = true;
+      await db
+        .prepare(
+          `UPDATE product_offers
+           SET last_checked_at = ?1, last_error = ?2, updated_at = ?1
+           WHERE id = ?3`,
+        )
+        .bind(nowMs, quote.error ?? 'Supplier quote failed', offer.id)
+        .run();
+    } else {
+      const nextStock = quote.available ? quote.stockCount : 0;
+      const nextCost = quote.costVnd > 0 ? quote.costVnd : offer.cost_vnd;
+      const nextOrigPrice =
+        quote.originalPrice && quote.originalPrice > 0 ? quote.originalPrice : offer.original_price;
+      const nextOrigCurrency =
+        quote.originalPrice && quote.originalPrice > 0 && quote.currency
+          ? quote.currency
+          : offer.original_currency;
+      const nextExtName = quote.externalProductName?.trim() || offer.external_product_name;
+      await db
+        .prepare(
+          `UPDATE product_offers
+           SET cost_vnd = ?1, original_price = ?2, original_currency = ?3,
+               external_product_name = ?4, stock_count = ?5,
+               last_checked_at = ?6, last_error = ?7, updated_at = ?6
+           WHERE id = ?8`,
+        )
+        .bind(
+          nextCost,
+          nextOrigPrice,
+          nextOrigCurrency,
+          nextExtName,
+          nextStock,
+          nowMs,
+          quote.error ?? null,
+          offer.id,
+        )
+        .run();
+    }
+
     if (!quote.available) {
+      if (idx === 0) {
+        primaryUnavailable = true;
+      }
       diagnostics.push(`${offer.supplier_code}: unavailable (${quote.error ?? 'out of stock'})`);
       continue;
     }
+    anyOfferAvailable = true;
     if (quote.costVnd > params.orderItem.unit_price_vnd) {
       diagnostics.push(`${offer.supplier_code}: cost ${quote.costVnd} exceeds paid unit price ${params.orderItem.unit_price_vnd}`);
       continue;
@@ -328,6 +394,22 @@ export async function purchaseFromOffers(
         )
         .run();
 
+      if (quote.stockCount !== null && quote.stockCount >= 0) {
+        const nextStockCount = Math.max(0, quote.stockCount - payloads.length);
+        await db
+          .prepare('UPDATE product_offers SET stock_count = ?1, updated_at = ?2 WHERE id = ?3')
+          .bind(nextStockCount, nowMs, offer.id)
+          .run();
+      }
+      if (idx > 0 && primaryUnavailable && payloads.length > 0 && !deliveredFromBackupOffer) {
+        deliveredFromBackupOffer = {
+          priority: offer.priority,
+          supplierName: offer.supplier_name,
+          stockCount: quote.stockCount !== null ? Math.max(0, quote.stockCount - payloads.length) : null,
+          costVnd: unitCost,
+        };
+      }
+
       deliveredCount += payloads.length;
       remaining -= payloads.length;
       totalCostVnd += actualCost;
@@ -421,7 +503,96 @@ export async function purchaseFromOffers(
     break;
   }
 
-  // Bước 6: Nếu vẫn còn thiếu số lượng chưa được mua/chờ giao -> tạo ticket (KHÔNG tự hoàn tiền).
+  if (deliveredFromBackupOffer && offersRes.results[0]) {
+    const primary = offersRes.results[0];
+    const backupStockLabel =
+      deliveredFromBackupOffer.stockCount === null ? 'Còn hàng' : String(deliveredFromBackupOffer.stockCount);
+    await recordAuditLog(db, {
+      actorId: null,
+      actorRole: 'system',
+      severity: 'warn',
+      action: 'product_supplier_fallback_active',
+      entityType: 'product',
+      entityId: params.orderItem.product_id,
+      metadata: {
+        productName: params.orderItem.product_name,
+        primarySupplier: primary.supplier_name,
+        backupSupplier: deliveredFromBackupOffer.supplierName,
+        backupPriority: deliveredFromBackupOffer.priority,
+        backupCostVnd: deliveredFromBackupOffer.costVnd,
+      },
+      nowMs,
+    });
+    await sendAdminTelegramAlert(
+      env,
+      `[SUPPLIER_FALLBACK] Sản phẩm "${params.orderItem.product_name}": nguồn chính #${primary.priority} (${primary.supplier_name}) đã hết hàng. Đơn ${params.orderItem.order_id} đã tự lấy từ nguồn dự phòng #${deliveredFromBackupOffer.priority} (${deliveredFromBackupOffer.supplierName}, tồn còn: ${backupStockLabel}, giá vốn: ${deliveredFromBackupOffer.costVnd.toLocaleString('vi-VN')}₫).`,
+    );
+  }
+
+  // Bước 6: Kiểm tra lại nếu toàn bộ nguồn NCC đang bật đã về tồn kho 0 sau giao dịch.
+  let allOffersConfirmedEmpty = offersRes.results.length > 0 && !anyOfferAvailable && !sawTransientQuoteError;
+  if (!allOffersConfirmedEmpty && offersRes.results.length > 0 && !sawTransientQuoteError) {
+    const stockSummary = await db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN o.stock_count IS NULL OR o.stock_count > 0 THEN 1 ELSE 0 END) AS in_stock
+         FROM product_offers o
+         JOIN suppliers s ON s.id = o.supplier_id
+         WHERE o.product_id = ?1 AND o.is_active = 1 AND s.is_active = 1`,
+      )
+      .bind(params.orderItem.product_id)
+      .first<{ total: number; in_stock: number }>();
+    if (Number(stockSummary?.total ?? 0) > 0 && Number(stockSummary?.in_stock ?? 0) === 0) {
+      allOffersConfirmedEmpty = true;
+    }
+  }
+
+  let markedOutOfStock = false;
+  if (allOffersConfirmedEmpty) {
+    const productMeta = await db
+      .prepare(
+        `SELECT p.name, p.sale_status, p.fulfillment_mode,
+                (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available
+         FROM products p
+         WHERE p.id = ?1`,
+      )
+      .bind(params.orderItem.product_id)
+      .first<{ name: string; sale_status: string; fulfillment_mode: string; stock_available: number }>();
+
+    if (
+      productMeta &&
+      productMeta.sale_status === 'active' &&
+      (productMeta.fulfillment_mode === 'supplier' ||
+        (productMeta.fulfillment_mode === 'stock_then_supplier' && Number(productMeta.stock_available) <= 0))
+    ) {
+      await db
+        .prepare(
+          `UPDATE products
+           SET sale_status = 'out_of_stock',
+               pause_reason = ?1,
+               updated_at = ?2
+           WHERE id = ?3`,
+        )
+        .bind(AUTO_SUPPLIER_OOS_REASON, nowMs, params.orderItem.product_id)
+        .run();
+      markedOutOfStock = true;
+      await recordAuditLog(db, {
+        actorId: null,
+        actorRole: 'system',
+        severity: 'warn',
+        action: 'product_out_of_stock',
+        entityType: 'product',
+        entityId: params.orderItem.product_id,
+        metadata: {
+          productName: productMeta.name,
+          reason: AUTO_SUPPLIER_OOS_REASON,
+          orderId: params.orderItem.order_id,
+        },
+        nowMs,
+      });
+    }
+  }
+
   if (remaining > 0 && !escalatedTicketId) {
     escalatedTicketId = await createFulfillmentTicket(db, {
       userId: params.userId,
@@ -432,9 +603,15 @@ export async function purchaseFromOffers(
       description: `Tất cả nguồn NCC đều không thể giao đủ ${params.quantityNeeded} sản phẩm (còn thiếu ${remaining}). Theo chính sách, hệ thống không tự hoàn ví. Chi tiết: ${diagnostics.join('; ') || 'chưa gắn NCC khả dụng'}.`,
       nowMs,
     });
+    const oosNote = markedOutOfStock ? ' Đã tự động chuyển sản phẩm sang Hết hàng trên web.' : '';
     await sendAdminTelegramAlert(
       env,
-      `[FULFILLMENT] All suppliers exhausted for order ${params.orderItem.order_id}, item ${params.orderItem.id} (missing ${remaining}) -> ticket ${escalatedTicketId}`,
+      `[OUT_OF_STOCK] [FULFILLMENT] Tất cả NCC đều hết/lỗi cho sản phẩm "${params.orderItem.product_name}" (đơn ${params.orderItem.order_id}, thiếu ${remaining}) -> ticket ${escalatedTicketId}.${oosNote}`,
+    );
+  } else if (markedOutOfStock) {
+    await sendAdminTelegramAlert(
+      env,
+      `[OUT_OF_STOCK] Sản phẩm "${params.orderItem.product_name}" đã bán hết đơn vị cuối cùng từ nguồn NCC và tự động chuyển Hết hàng trên web (đơn ${params.orderItem.order_id}).`,
     );
   }
 
@@ -627,161 +804,617 @@ export async function pollPendingSupplierPurchases(
   return { polled: rows.results.length, completed, escalated };
 }
 
+type CachedSupplierCatalog =
+  | { ok: true; byId: Map<string, SupplierCatalogItem> }
+  | { ok: false; error: string };
+
+interface SyncProductTarget {
+  id: string;
+  name: string;
+  fulfillment_mode: string;
+  pricing_mode: 'auto_margin' | 'fixed';
+  margin_pct: number | null;
+  cost_vnd: number;
+  price_vnd: number;
+  sale_status: string;
+  pause_reason: string | null;
+  category_margin_pct: number | null;
+  stock_available: number;
+  total_offers_count: number;
+}
+
+interface SyncOfferResult {
+  offer: ProductOfferRow & {
+    supplier_code: string;
+    supplier_name: string;
+    adapter_key: string;
+    base_url: string;
+    api_key_encrypted: string | null;
+    low_balance_threshold_vnd: number;
+  };
+  available: boolean;
+  stockCount: number | null;
+  costVnd: number;
+  prevStockCount: number | null;
+}
+
+function formatOfferStockLabel(stockCount: number | null, available: boolean): string {
+  if (!available || stockCount === 0) return '0 (Hết)';
+  if (stockCount === null) return 'Còn hàng';
+  return String(stockCount);
+}
+
+/** Đồng bộ toàn bộ nguồn NCC của một sản phẩm dùng bộ nhớ đệm catalog theo từng NCC trong một lượt chạy. */
+async function syncProductOffersInternal(
+  env: Env,
+  product: SyncProductTarget,
+  catalogCache: Map<string, CachedSupplierCatalog>,
+  rates: { defaultMargin: number; usdVndRate: number; idrVndRate: number },
+  nowMs: number,
+): Promise<{
+  updated: boolean;
+  paused: boolean;
+  restocked: boolean;
+  checkedOffers: number;
+  availableOffers: number;
+  saleStatus: string;
+}> {
+  const db = env.DB;
+  const offersRes = await db
+    .prepare(
+      `SELECT o.*, s.code AS supplier_code, s.name AS supplier_name, s.adapter_key,
+              s.base_url, s.api_key_encrypted, s.low_balance_threshold_vnd
+       FROM product_offers o
+       JOIN suppliers s ON s.id = o.supplier_id
+       WHERE o.product_id = ?1 AND o.is_active = 1 AND s.is_active = 1
+       ORDER BY o.priority ASC, o.cost_vnd ASC`,
+    )
+    .bind(product.id)
+    .all<SyncOfferResult['offer']>();
+
+  if (product.total_offers_count === 0) {
+    return {
+      updated: false,
+      paused: false,
+      restocked: false,
+      checkedOffers: 0,
+      availableOffers: 0,
+      saleStatus: product.sale_status,
+    };
+  }
+
+  // Trường hợp mọi nguồn NCC liên kết đều đang bị tắt/ẩn.
+  if (offersRes.results.length === 0) {
+    if (
+      product.sale_status === 'active' &&
+      (product.fulfillment_mode === 'supplier' ||
+        (product.fulfillment_mode === 'stock_then_supplier' && Number(product.stock_available) <= 0))
+    ) {
+      await db
+        .prepare(
+          `UPDATE products
+           SET sale_status = 'out_of_stock',
+               pause_reason = ?1,
+               updated_at = ?2
+           WHERE id = ?3`,
+        )
+        .bind(AUTO_SUPPLIER_OOS_REASON, nowMs, product.id)
+        .run();
+      await recordAuditLog(db, {
+        actorId: null,
+        actorRole: 'system',
+        severity: 'warn',
+        action: 'product_out_of_stock',
+        entityType: 'product',
+        entityId: product.id,
+        metadata: { productName: product.name, reason: AUTO_SUPPLIER_OOS_REASON },
+        nowMs,
+      });
+      await sendAdminTelegramAlert(
+        env,
+        `[OUT_OF_STOCK] Sản phẩm "${product.name}" đã tự động chuyển Hết hàng trên web vì không còn nguồn NCC hoạt động nào.`,
+      );
+      return {
+        updated: false,
+        paused: true,
+        restocked: false,
+        checkedOffers: 0,
+        availableOffers: 0,
+        saleStatus: 'out_of_stock',
+      };
+    }
+    return {
+      updated: false,
+      paused: false,
+      restocked: false,
+      checkedOffers: 0,
+      availableOffers: 0,
+      saleStatus: product.sale_status,
+    };
+  }
+
+  const offerResults: SyncOfferResult[] = [];
+  let hadTransientError = false;
+
+  for (const offer of offersRes.results) {
+    const adapter = getSupplierAdapter(offer.adapter_key);
+    if (!adapter) {
+      hadTransientError = true;
+      await db
+        .prepare(
+          `UPDATE product_offers SET last_checked_at = ?1, last_error = ?2, updated_at = ?1 WHERE id = ?3`,
+        )
+        .bind(nowMs, `Adapter ${offer.adapter_key} not registered`, offer.id)
+        .run();
+      continue;
+    }
+
+    const apiKey = offer.api_key_encrypted
+      ? await decryptSecret(offer.api_key_encrypted, env.DELIVERY_KEY)
+      : '';
+    const ctx = {
+      baseUrl: offer.base_url,
+      apiKey,
+      usdVndRate: rates.usdVndRate,
+      idrVndRate: rates.idrVndRate,
+      timeoutMs: 8_000,
+    };
+
+    let quote: SupplierQuoteResult;
+    if (typeof adapter.listCatalog === 'function') {
+      let cached = catalogCache.get(offer.supplier_id);
+      if (!cached) {
+        try {
+          const catalogItems = await adapter.listCatalog(ctx);
+          const byId = new Map<string, SupplierCatalogItem>();
+          for (const item of catalogItems) {
+            byId.set(String(item.externalProductId), item);
+          }
+          cached = { ok: true, byId };
+        } catch (error) {
+          cached = { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+        catalogCache.set(offer.supplier_id, cached);
+      }
+
+      if (!cached.ok) {
+        quote = {
+          available: false,
+          costVnd: 0,
+          stockCount: null,
+          currency: 'VND',
+          transientError: true,
+          error: cached.error,
+        };
+      } else {
+        const found = cached.byId.get(String(offer.external_product_id));
+        if (!found) {
+          quote = {
+            available: false,
+            costVnd: 0,
+            stockCount: 0,
+            currency: 'VND',
+            error: `Product ${offer.external_product_id} not found in supplier catalog`,
+          };
+        } else {
+          quote = {
+            available: found.available,
+            costVnd: found.costVnd,
+            originalPrice: found.originalPrice,
+            currency: found.currency,
+            stockCount: found.available ? found.stockCount : 0,
+            externalProductName: found.name,
+          };
+        }
+      }
+    } else {
+      quote = await adapter.quoteProduct(ctx, offer.external_product_id);
+    }
+
+    const isTransient = Boolean(
+      quote.transientError || (!quote.available && quote.stockCount === null && quote.error),
+    );
+    if (isTransient) {
+      hadTransientError = true;
+      await db
+        .prepare(
+          `UPDATE product_offers SET last_checked_at = ?1, last_error = ?2, updated_at = ?1 WHERE id = ?3`,
+        )
+        .bind(nowMs, quote.error ?? 'Supplier check failed', offer.id)
+        .run();
+      continue;
+    }
+
+    const nextStockCount = quote.available ? quote.stockCount : 0;
+    const nextCostVnd = quote.costVnd > 0 ? quote.costVnd : offer.cost_vnd;
+    const nextOriginalPrice =
+      quote.originalPrice && quote.originalPrice > 0 ? quote.originalPrice : offer.original_price;
+    const nextOriginalCurrency =
+      quote.originalPrice && quote.originalPrice > 0 && quote.currency
+        ? quote.currency
+        : offer.original_currency;
+    const nextExternalName = quote.externalProductName?.trim() || offer.external_product_name;
+
+    await db
+      .prepare(
+        `UPDATE product_offers
+         SET cost_vnd = ?1, original_price = ?2, original_currency = ?3,
+             external_product_name = ?4, stock_count = ?5,
+             last_checked_at = ?6, last_error = ?7, updated_at = ?6
+         WHERE id = ?8`,
+      )
+      .bind(
+        nextCostVnd,
+        nextOriginalPrice,
+        nextOriginalCurrency,
+        nextExternalName,
+        nextStockCount,
+        nowMs,
+        quote.error ?? null,
+        offer.id,
+      )
+      .run();
+
+    offerResults.push({
+      offer,
+      available: quote.available,
+      stockCount: nextStockCount,
+      costVnd: nextCostVnd,
+      prevStockCount: offer.stock_count,
+    });
+  }
+
+  const availableResults = offerResults.filter((r) => r.available);
+  const selectedAvailable = availableResults[0] ?? null;
+
+  // Nhánh A: Không còn nguồn NCC nào có hàng.
+  if (!selectedAvailable) {
+    if (
+      !hadTransientError &&
+      product.sale_status === 'active' &&
+      (product.fulfillment_mode === 'supplier' ||
+        (product.fulfillment_mode === 'stock_then_supplier' && Number(product.stock_available) <= 0))
+    ) {
+      await db
+        .prepare(
+          `UPDATE products
+           SET sale_status = 'out_of_stock',
+               pause_reason = ?1,
+               updated_at = ?2
+           WHERE id = ?3`,
+        )
+        .bind(AUTO_SUPPLIER_OOS_REASON, nowMs, product.id)
+        .run();
+
+      const offerSummary = offerResults
+        .map((r) => `#${r.offer.priority} ${r.offer.supplier_name}: ${formatOfferStockLabel(r.stockCount, r.available)}`)
+        .join(', ');
+      await recordAuditLog(db, {
+        actorId: null,
+        actorRole: 'system',
+        severity: 'warn',
+        action: 'product_out_of_stock',
+        entityType: 'product',
+        entityId: product.id,
+        metadata: { productName: product.name, reason: AUTO_SUPPLIER_OOS_REASON, offerSummary },
+        nowMs,
+      });
+      await sendAdminTelegramAlert(
+        env,
+        `[OUT_OF_STOCK] Sản phẩm "${product.name}" đã tự động chuyển Hết hàng trên web vì tất cả nguồn NCC đều hết hàng (${offerSummary}).`,
+      );
+      return {
+        updated: false,
+        paused: true,
+        restocked: false,
+        checkedOffers: offerResults.length,
+        availableOffers: 0,
+        saleStatus: 'out_of_stock',
+      };
+    }
+
+    return {
+      updated: false,
+      paused: false,
+      restocked: false,
+      checkedOffers: offerResults.length,
+      availableOffers: 0,
+      saleStatus: product.sale_status,
+    };
+  }
+
+  // Nhánh B: Phát hiện chuyển từ nguồn chính sang nguồn dự phòng (chỉ báo 1 lần khi nguồn chính vừa hết).
+  const primaryResult = offerResults[0];
+  if (
+    product.sale_status === 'active' &&
+    primaryResult &&
+    primaryResult.offer.id !== selectedAvailable.offer.id &&
+    !primaryResult.available &&
+    (primaryResult.prevStockCount === null || primaryResult.prevStockCount > 0)
+  ) {
+    const stockLabel = formatOfferStockLabel(selectedAvailable.stockCount, selectedAvailable.available);
+    await recordAuditLog(db, {
+      actorId: null,
+      actorRole: 'system',
+      severity: 'warn',
+      action: 'product_supplier_fallback_active',
+      entityType: 'product',
+      entityId: product.id,
+      metadata: {
+        productName: product.name,
+        primarySupplier: primaryResult.offer.supplier_name,
+        backupSupplier: selectedAvailable.offer.supplier_name,
+        backupPriority: selectedAvailable.offer.priority,
+        backupStock: selectedAvailable.stockCount,
+        backupCostVnd: selectedAvailable.costVnd,
+      },
+      nowMs,
+    });
+    await sendAdminTelegramAlert(
+      env,
+      `[SUPPLIER_FALLBACK] Sản phẩm "${product.name}": nguồn chính #${primaryResult.offer.priority} (${primaryResult.offer.supplier_name}) đã hết hàng. Hệ thống tự chuyển sang nguồn dự phòng #${selectedAvailable.offer.priority} (${selectedAvailable.offer.supplier_name}, tồn: ${stockLabel}, giá vốn: ${selectedAvailable.costVnd.toLocaleString('vi-VN')}₫). Web vẫn đang mở bán.`,
+    );
+  }
+
+  // Không tự động mở bán lại sản phẩm đã bị admin tắt hết hàng thủ công.
+  if (product.sale_status === 'out_of_stock' && product.pause_reason !== AUTO_SUPPLIER_OOS_REASON) {
+    return {
+      updated: false,
+      paused: false,
+      restocked: false,
+      checkedOffers: offerResults.length,
+      availableOffers: availableResults.length,
+      saleStatus: product.sale_status,
+    };
+  }
+
+  const effectiveMargin = product.margin_pct ?? product.category_margin_pct ?? rates.defaultMargin;
+  const evaluation =
+    selectedAvailable.costVnd > 0
+      ? evaluatePriceUpdate({
+          pricingMode: product.pricing_mode,
+          currentCostVnd: product.cost_vnd,
+          newCostVnd: selectedAvailable.costVnd,
+          currentPriceVnd: product.price_vnd,
+          effectiveMarginPct: effectiveMargin,
+        })
+      : {
+          nextCostVnd: product.cost_vnd,
+          nextPriceVnd: product.price_vnd,
+          pendingCostVnd: null,
+          nextSaleStatus: 'active' as const,
+          pauseReason: null,
+          changed: false,
+        };
+
+  if (product.sale_status === 'out_of_stock' && product.pause_reason === AUTO_SUPPLIER_OOS_REASON) {
+    await db
+      .prepare(
+        `UPDATE products
+         SET cost_vnd = ?1, price_vnd = ?2, pending_cost_vnd = ?3,
+             sale_status = ?4, pause_reason = ?5, updated_at = ?6
+         WHERE id = ?7`,
+      )
+      .bind(
+        evaluation.nextCostVnd,
+        evaluation.nextPriceVnd,
+        evaluation.pendingCostVnd,
+        evaluation.nextSaleStatus,
+        evaluation.pauseReason,
+        nowMs,
+        product.id,
+      )
+      .run();
+
+    const stockLabel = formatOfferStockLabel(selectedAvailable.stockCount, selectedAvailable.available);
+    if (evaluation.nextSaleStatus === 'active') {
+      await recordAuditLog(db, {
+        actorId: null,
+        actorRole: 'system',
+        severity: 'info',
+        action: 'product_supplier_restocked',
+        entityType: 'product',
+        entityId: product.id,
+        metadata: {
+          productName: product.name,
+          supplierName: selectedAvailable.offer.supplier_name,
+          stockCount: selectedAvailable.stockCount,
+          costVnd: evaluation.nextCostVnd,
+        },
+        nowMs,
+      });
+      await sendAdminTelegramAlert(
+        env,
+        `[RESTOCKED] Sản phẩm "${product.name}" đã có hàng lại từ NCC ${selectedAvailable.offer.supplier_name} (tồn: ${stockLabel}) và tự động mở bán lại trên web.`,
+      );
+      return {
+        updated: true,
+        paused: false,
+        restocked: true,
+        checkedOffers: offerResults.length,
+        availableOffers: availableResults.length,
+        saleStatus: evaluation.nextSaleStatus,
+      };
+    }
+
+    await recordAuditLog(db, {
+      actorId: null,
+      actorRole: 'system',
+      severity: 'warn',
+      action: 'product_auto_paused',
+      entityType: 'product',
+      entityId: product.id,
+      metadata: {
+        productName: product.name,
+        reason: evaluation.pauseReason,
+        currentCostVnd: product.cost_vnd,
+        newCostVnd: selectedAvailable.costVnd,
+      },
+      nowMs,
+    });
+    await sendAdminTelegramAlert(
+      env,
+      `[PRICING] Product ${product.name} (${product.id}) auto-paused: ${evaluation.pauseReason}`,
+    );
+    return {
+      updated: true,
+      paused: true,
+      restocked: false,
+      checkedOffers: offerResults.length,
+      availableOffers: availableResults.length,
+      saleStatus: evaluation.nextSaleStatus,
+    };
+  }
+
+  let updated = false;
+  let paused = false;
+  if (evaluation.changed) {
+    await db
+      .prepare(
+        `UPDATE products
+         SET cost_vnd = ?1, price_vnd = ?2, pending_cost_vnd = ?3,
+             sale_status = ?4, pause_reason = ?5, updated_at = ?6
+         WHERE id = ?7`,
+      )
+      .bind(
+        evaluation.nextCostVnd,
+        evaluation.nextPriceVnd,
+        evaluation.pendingCostVnd,
+        evaluation.nextSaleStatus,
+        evaluation.pauseReason,
+        nowMs,
+        product.id,
+      )
+      .run();
+    updated = true;
+
+    if (evaluation.nextSaleStatus !== 'active') {
+      paused = true;
+      await recordAuditLog(db, {
+        actorId: null,
+        actorRole: 'system',
+        severity: 'warn',
+        action: 'product_auto_paused',
+        entityType: 'product',
+        entityId: product.id,
+        metadata: {
+          productName: product.name,
+          reason: evaluation.pauseReason,
+          currentCostVnd: product.cost_vnd,
+          newCostVnd: selectedAvailable.costVnd,
+        },
+        nowMs,
+      });
+      await sendAdminTelegramAlert(
+        env,
+        `[PRICING] Product ${product.name} (${product.id}) auto-paused: ${evaluation.pauseReason}`,
+      );
+    }
+  }
+
+  return {
+    updated,
+    paused,
+    restocked: false,
+    checkedOffers: offerResults.length,
+    availableOffers: availableResults.length,
+    saleStatus: evaluation.nextSaleStatus,
+  };
+}
+
 /**
- * Đồng bộ giá vốn và tồn kho cho các sản phẩm đang đăng bán; tự động tạm ngừng khi biến động bất thường >30% hoặc nguy cơ bán lỗ.
+ * Kiểm tra và đồng bộ tồn kho + giá vốn tất cả nguồn NCC liên kết của một sản phẩm cụ thể.
+ */
+export async function syncSupplierOffersForProduct(
+  env: Env,
+  productId: string,
+  nowMs: number = Date.now(),
+) {
+  const db = env.DB;
+  const [defaultMargin, usdVndRate, idrVndRate, product] = await Promise.all([
+    getSetting<number>(db, 'pricing.default_margin_pct', 15),
+    getSetting<number>(db, 'pricing.usd_vnd_rate', 25_500),
+    getSetting<number>(db, 'pricing.idr_vnd_rate', 1.65),
+    db
+      .prepare(
+        `SELECT p.id, p.name, p.fulfillment_mode, p.pricing_mode, p.margin_pct, p.cost_vnd, p.price_vnd,
+                p.sale_status, p.pause_reason, c.default_margin_pct AS category_margin_pct,
+                (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available,
+                (SELECT COUNT(*) FROM product_offers o WHERE o.product_id = p.id) AS total_offers_count
+         FROM products p
+         JOIN categories c ON c.id = p.category_id
+         WHERE p.id = ?1`,
+      )
+      .bind(productId)
+      .first<SyncProductTarget>(),
+  ]);
+
+  if (!product) {
+    return null;
+  }
+
+  return syncProductOffersInternal(
+    env,
+    product,
+    new Map(),
+    { defaultMargin, usdVndRate, idrVndRate },
+    nowMs,
+  );
+}
+
+/**
+ * Đồng bộ giá vốn và tồn kho cho các sản phẩm đang đăng bán (và tạm hết hàng tự động); báo Telegram khi hết hàng, chuyển dự phòng hoặc biến động >30%.
  */
 export async function syncActiveSupplierPrices(
   env: Env,
   nowMs: number = Date.now(),
-): Promise<{ checkedProducts: number; updatedProducts: number; pausedProducts: number }> {
+): Promise<{
+  checkedProducts: number;
+  updatedProducts: number;
+  pausedProducts: number;
+  restockedProducts: number;
+}> {
   const db = env.DB;
-  const defaultMargin = await getSetting<number>(db, 'pricing.default_margin_pct', 15);
-  const usdVndRate = await getSetting<number>(db, 'pricing.usd_vnd_rate', 25_500);
+  const [defaultMargin, usdVndRate, idrVndRate, productsRes] = await Promise.all([
+    getSetting<number>(db, 'pricing.default_margin_pct', 15),
+    getSetting<number>(db, 'pricing.usd_vnd_rate', 25_500),
+    getSetting<number>(db, 'pricing.idr_vnd_rate', 1.65),
+    db
+      .prepare(
+        `SELECT p.id, p.name, p.fulfillment_mode, p.pricing_mode, p.margin_pct, p.cost_vnd, p.price_vnd,
+                p.sale_status, p.pause_reason, c.default_margin_pct AS category_margin_pct,
+                (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available,
+                (SELECT COUNT(*) FROM product_offers o WHERE o.product_id = p.id) AS total_offers_count
+         FROM products p
+         JOIN categories c ON c.id = p.category_id
+         WHERE p.sale_status IN ('active', 'out_of_stock')
+           AND p.fulfillment_mode IN ('supplier', 'stock_then_supplier')`,
+      )
+      .all<SyncProductTarget>(),
+  ]);
 
-  const productsRes = await db
-    .prepare(
-      `SELECT p.id, p.name, p.fulfillment_mode, p.pricing_mode, p.margin_pct, p.cost_vnd, p.price_vnd, p.sale_status,
-              c.default_margin_pct AS category_margin_pct
-       FROM products p
-       JOIN categories c ON c.id = p.category_id
-       WHERE p.sale_status = 'active'
-         AND p.fulfillment_mode IN ('supplier', 'stock_then_supplier')`,
-    )
-    .all<{
-      id: string;
-      name: string;
-      fulfillment_mode: string;
-      pricing_mode: 'auto_margin' | 'fixed';
-      margin_pct: number | null;
-      cost_vnd: number;
-      price_vnd: number;
-      sale_status: string;
-      category_margin_pct: number | null;
-    }>();
-
+  const catalogCache = new Map<string, CachedSupplierCatalog>();
   let updatedProducts = 0;
   let pausedProducts = 0;
+  let restockedProducts = 0;
 
   for (const product of productsRes.results) {
-    const offersRes = await db
-      .prepare(
-        `SELECT o.*, s.adapter_key, s.base_url, s.api_key_encrypted, s.low_balance_threshold_vnd
-         FROM product_offers o
-         JOIN suppliers s ON s.id = o.supplier_id
-         WHERE o.product_id = ?1 AND o.is_active = 1 AND s.is_active = 1
-         ORDER BY o.priority ASC`,
-      )
-      .bind(product.id)
-      .all<
-        ProductOfferRow & {
-          adapter_key: string;
-          base_url: string;
-          api_key_encrypted: string | null;
-          low_balance_threshold_vnd: number;
-        }
-      >();
-
-    let bestCostVnd: number | null = null;
-    for (const offer of offersRes.results) {
-      const adapter = getSupplierAdapter(offer.adapter_key);
-      if (!adapter) {
-        continue;
-      }
-      const apiKey = offer.api_key_encrypted
-        ? await decryptSecret(offer.api_key_encrypted, env.DELIVERY_KEY)
-        : '';
-      const quote = await adapter.quoteProduct(
-        { baseUrl: offer.base_url, apiKey, usdVndRate },
-        offer.external_product_id,
-      );
-      await db
-        .prepare(
-          `UPDATE product_offers
-           SET cost_vnd = ?1, stock_count = ?2, last_checked_at = ?3, last_error = ?4, updated_at = ?3
-           WHERE id = ?5`,
-        )
-        .bind(quote.costVnd, quote.stockCount, nowMs, quote.error ?? null, offer.id)
-        .run();
-
-      if (quote.available && (bestCostVnd === null || quote.costVnd < bestCostVnd)) {
-        bestCostVnd = quote.costVnd;
-      }
-    }
-
-    if (bestCostVnd === null) {
-      if (product.fulfillment_mode === 'supplier' && offersRes.results.length > 0) {
-        await db
-          .prepare(
-            `UPDATE products
-             SET sale_status = 'out_of_stock',
-                 pause_reason = 'No supplier offer currently has available stock',
-                 updated_at = ?1
-             WHERE id = ?2`,
-          )
-          .bind(nowMs, product.id)
-          .run();
-        pausedProducts += 1;
-      }
-      continue;
-    }
-
-    const effectiveMargin = product.margin_pct ?? product.category_margin_pct ?? defaultMargin;
-    const evaluation = evaluatePriceUpdate({
-      pricingMode: product.pricing_mode,
-      currentCostVnd: product.cost_vnd,
-      newCostVnd: bestCostVnd,
-      currentPriceVnd: product.price_vnd,
-      effectiveMarginPct: effectiveMargin,
-    });
-
-    if (evaluation.changed) {
-      await db
-        .prepare(
-          `UPDATE products
-           SET cost_vnd = ?1, price_vnd = ?2, pending_cost_vnd = ?3,
-               sale_status = ?4, pause_reason = ?5, updated_at = ?6
-           WHERE id = ?7`,
-        )
-        .bind(
-          evaluation.nextCostVnd,
-          evaluation.nextPriceVnd,
-          evaluation.pendingCostVnd,
-          evaluation.nextSaleStatus,
-          evaluation.pauseReason,
-          nowMs,
-          product.id,
-        )
-        .run();
-      updatedProducts += 1;
-
-      if (evaluation.nextSaleStatus !== 'active') {
-        pausedProducts += 1;
-        await recordAuditLog(db, {
-          actorId: null,
-          actorRole: 'system',
-          severity: 'warn',
-          action: 'product_auto_paused',
-          entityType: 'product',
-          entityId: product.id,
-          metadata: {
-            productName: product.name,
-            reason: evaluation.pauseReason,
-            currentCostVnd: product.cost_vnd,
-            newCostVnd: bestCostVnd,
-          },
-          nowMs,
-        });
-        await sendAdminTelegramAlert(
-          env,
-          `[PRICING] Product ${product.name} (${product.id}) auto-paused: ${evaluation.pauseReason}`,
-        );
-      }
-    }
+    const result = await syncProductOffersInternal(
+      env,
+      product,
+      catalogCache,
+      { defaultMargin, usdVndRate, idrVndRate },
+      nowMs,
+    );
+    if (result.updated) updatedProducts += 1;
+    if (result.paused) pausedProducts += 1;
+    if (result.restocked) restockedProducts += 1;
   }
 
   return {
     checkedProducts: productsRes.results.length,
     updatedProducts,
     pausedProducts,
+    restockedProducts,
   };
 }

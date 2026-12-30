@@ -17,6 +17,7 @@ import { apiRequest } from '../../lib/api.ts';
 import {
   SUPPLIER_BADGE_DOT_CLASSES,
   SUPPLIER_CAPABILITY_LABELS,
+  formatOriginalPrice,
   formatRelativeTime,
   formatVnd,
   toTelegramUrl,
@@ -847,12 +848,32 @@ export function AdminSuppliers() {
                   <td className="py-2.5 pr-4 text-xs font-medium">{item.name}</td>
                   <td className="font-mono-num py-2.5 pr-4 text-right text-xs">
                     <div>{formatVnd(item.costVnd)}</div>
-                    <div className="text-[11px] text-zinc-400">
-                      {item.originalPrice} {item.currency}
-                    </div>
+                    {formatOriginalPrice(item.originalPrice, item.currency) && (
+                      <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        {formatOriginalPrice(item.originalPrice, item.currency)}
+                      </div>
+                    )}
                   </td>
                   <td className="font-mono-num py-2.5 text-right text-xs">
-                    {item.stockCount ?? (item.available ? 'Còn hàng' : 'Hết hàng')}
+                    {!item.available || item.stockCount === 0 ? (
+                      <span className="inline-flex rounded-full border border-rose-500/25 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                        Hết hàng (0)
+                      </span>
+                    ) : item.stockCount === null ? (
+                      <span className="inline-flex rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                        Còn hàng
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                          item.stockCount <= 5
+                            ? 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {item.stockCount}
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}

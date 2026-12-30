@@ -7,7 +7,7 @@ import {
   Link2,
   Pencil,
   Plus,
-  Search,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { LogoUploader } from '../../components/LogoUploader.tsx';
@@ -17,12 +17,20 @@ import {
   FULFILLMENT_LABELS,
   SALE_STATUS_LABELS,
   SALE_STATUS_STYLES,
+  formatOriginalPrice,
   formatVnd,
   slugifyVietnamese,
 } from '../../lib/format.ts';
 import { Link } from '../../lib/router.tsx';
 import { showError, showToast } from '../../lib/toast.ts';
 import { useAdminContext } from './AdminLayout.tsx';
+import {
+  SupplierOfferLinker,
+  type AggregatedCatalogItem,
+  type AggregatedCatalogState,
+  type LinkedOfferDraft,
+  type SupplierLiteOption,
+} from './SupplierOfferLinker.tsx';
 import {
   DataTable,
   EmptyState,
@@ -51,10 +59,18 @@ interface AdminOffer {
   supplierId: string;
   supplierName: string;
   supplierCode: string;
+  supplierBadgeColor?: string | null;
+  supplierIsActive?: boolean;
   externalProductId: string;
+  externalProductName: string;
   priority: number;
   costVnd: number;
+  originalPrice: number | null;
+  originalCurrency: string | null;
   stockCount: number | null;
+  isActive: boolean;
+  lastCheckedAt: number | null;
+  lastError: string | null;
 }
 
 interface AdminProductVariant {
@@ -113,21 +129,84 @@ interface AdminProduct {
   variants: AdminProductVariant[];
 }
 
-interface SupplierLite {
-  id: string;
-  code: string;
-  name: string;
-  hasApiKey: boolean;
+interface PricingConfig {
+  defaultMarginPct: number;
+  usdVndRate: number;
 }
 
-interface SupplierCatalogItem {
-  externalProductId: string;
-  name: string;
-  costVnd: number;
-  originalPrice: number;
-  currency: string;
-  stockCount: number | null;
-  available: boolean;
+const EMPTY_CATALOG_STATE: AggregatedCatalogState = {
+  loaded: false,
+  loading: false,
+  fetchedAt: null,
+  usdVndRate: 25_500,
+  totalSuppliers: 0,
+  succeededSuppliers: 0,
+  items: [],
+  failedSuppliers: [],
+  error: null,
+};
+
+function roundUpTo1000(amountVnd: number): number {
+  if (!Number.isFinite(amountVnd) || amountVnd <= 0) return 0;
+  return Math.ceil(amountVnd / 1000) * 1000;
+}
+
+function toLinkedOfferDrafts(offers: AdminOffer[]): LinkedOfferDraft[] {
+  return [...offers]
+    .sort((a, b) => a.priority - b.priority)
+    .map((o, idx) => ({
+      id: o.id,
+      supplierId: o.supplierId,
+      supplierName: o.supplierName,
+      supplierCode: o.supplierCode,
+      supplierBadgeColor: o.supplierBadgeColor ?? null,
+      externalProductId: o.externalProductId,
+      externalProductName: o.externalProductName ?? '',
+      priority: idx + 1,
+      costVnd: o.costVnd,
+      originalPrice: o.originalPrice ?? null,
+      originalCurrency: o.originalCurrency ?? null,
+      stockCount: o.stockCount ?? null,
+      isActive: o.isActive !== false,
+      lastCheckedAt: o.lastCheckedAt ?? null,
+      lastError: o.lastError ?? null,
+    }));
+}
+
+function serializeOffersForApi(offers: LinkedOfferDraft[]) {
+  return offers.map((o, idx) => ({
+    ...(o.id ? { id: o.id } : {}),
+    supplierId: o.supplierId,
+    externalProductId: o.externalProductId.trim(),
+    externalProductName: o.externalProductName.trim(),
+    priority: idx + 1,
+    costVnd: Math.max(0, Math.round(Number(o.costVnd) || 0)),
+    originalPrice: o.originalPrice && o.originalPrice > 0 ? o.originalPrice : null,
+    originalCurrency: o.originalCurrency?.trim().toUpperCase() || null,
+    stockCount: o.stockCount === undefined ? null : o.stockCount,
+    isActive: o.isActive !== false,
+  }));
+}
+
+function getSupplierStockSortValue(product: AdminProduct): number {
+  if (product.fulfillmentMode === 'stock' || product.offers.length === 0) {
+    return product.stockAvailable;
+  }
+  const activeOffers = product.offers.filter((o) => o.isActive && o.supplierIsActive !== false);
+  if (activeOffers.length === 0) return -1;
+  if (activeOffers.some((o) => o.stockCount === null)) return 999_999;
+  const sum = activeOffers.reduce((acc, o) => acc + Math.max(0, o.stockCount ?? 0), 0);
+  return product.fulfillmentMode === 'stock_then_supplier' ? product.stockAvailable + sum : sum;
+}
+
+function getPrimaryOfferPriceHint(product: AdminProduct): string | null {
+  if (product.offers.length === 0) return null;
+  const sorted = [...product.offers].sort((a, b) => a.priority - b.priority);
+  const firstInStock = sorted.find(
+    (o) => o.isActive && o.supplierIsActive !== false && (o.stockCount === null || o.stockCount > 0),
+  );
+  const target = firstInStock ?? sorted[0];
+  return formatOriginalPrice(target.originalPrice, target.originalCurrency);
 }
 
 const EMPTY_FORM = {
@@ -153,52 +232,112 @@ const EMPTY_FORM = {
   variants: [] as VariantFormRow[],
 };
 
-/** Trang quản lý sản phẩm, danh mục và gắn nhiều nguồn NCC với chọn trực tiếp từ catalog NCC. */
+/** Trang quản lý sản phẩm, danh mục và gắn nhiều nguồn NCC với chọn trực tiếp từ catalog tất cả NCC. */
 export function AdminProducts() {
   const { refreshBadges } = useAdminContext();
   const [categories, setCategories] = useState<AdminCategory[]>([]);
   const [products, setProducts] = useState<AdminProduct[]>([]);
-  const [suppliers, setSuppliers] = useState<SupplierLite[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierLiteOption[]>([]);
+  const [pricingConfig, setPricingConfig] = useState<PricingConfig>({
+    defaultMarginPct: 15,
+    usdVndRate: 25_500,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [syncingAll, setSyncingAll] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [linkSupplierEnabled, setLinkSupplierEnabled] = useState(false);
+  const [formOffers, setFormOffers] = useState<LinkedOfferDraft[]>([]);
+  const [autoFilledFrom, setAutoFilledFrom] = useState<string | null>(null);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminProduct | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const [offerProduct, setOfferProduct] = useState<AdminProduct | null>(null);
-  const [newOffer, setNewOffer] = useState({
-    supplierId: '',
-    externalProductId: '',
-    priority: '1',
-    costVnd: '0',
-  });
-  const [supCatalog, setSupCatalog] = useState<SupplierCatalogItem[]>([]);
-  const [supCatalogSearch, setSupCatalogSearch] = useState('');
-  const [supCatalogLoading, setSupCatalogLoading] = useState(false);
+  const [modalOffers, setModalOffers] = useState<LinkedOfferDraft[]>([]);
+  const [savingOffers, setSavingOffers] = useState(false);
+  const [syncingOffersId, setSyncingOffersId] = useState<string | null>(null);
+
+  const [catalogState, setCatalogState] = useState<AggregatedCatalogState>(EMPTY_CATALOG_STATE);
+
+  const loadAllSupplierCatalog = useCallback(
+    async (supplierId?: string, force = false) => {
+      const targetSupplierId = supplierId && supplierId !== 'ALL' ? supplierId : undefined;
+      if (!force && !targetSupplierId && (catalogState.loaded || catalogState.loading)) return;
+      setCatalogState((prev) => ({ ...prev, loading: true, error: null }));
+      try {
+        const qs = targetSupplierId ? `?supplierId=${encodeURIComponent(targetSupplierId)}` : '';
+        const res = await apiRequest<{
+          usdVndRate: number;
+          idrVndRate: number;
+          fetchedAt: number;
+          totalSuppliers: number;
+          succeededSuppliers: number;
+          failedSuppliers: AggregatedCatalogState['failedSuppliers'];
+          items: AggregatedCatalogItem[];
+        }>(`/api/admin/suppliers/catalog${qs}`);
+        setCatalogState((prev) => ({
+          loaded: true,
+          loading: false,
+          fetchedAt: res.fetchedAt,
+          usdVndRate: res.usdVndRate || prev.usdVndRate,
+          totalSuppliers: targetSupplierId ? prev.totalSuppliers : res.totalSuppliers,
+          succeededSuppliers: targetSupplierId ? prev.succeededSuppliers : res.succeededSuppliers,
+          items: targetSupplierId
+            ? [
+                ...prev.items.filter((item) => item.supplierId !== targetSupplierId),
+                ...res.items,
+              ]
+            : res.items,
+          failedSuppliers: targetSupplierId ? prev.failedSuppliers : res.failedSuppliers,
+          error: null,
+        }));
+        if (force || targetSupplierId) {
+          showToast(
+            `Đã tải ${res.items.length} SP từ ${res.succeededSuppliers}/${res.totalSuppliers} nhà cung cấp.`,
+            'info',
+          );
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Không tải được danh mục nhà cung cấp';
+        setCatalogState((prev) => ({ ...prev, loading: false, error: message }));
+        showError(err);
+      }
+    },
+    [catalogState.loaded, catalogState.loading],
+  );
 
   const load = useCallback(async () => {
     setError(null);
     try {
       const [pRes, sRes] = await Promise.all([
-        apiRequest<{ categories: AdminCategory[]; products: AdminProduct[] }>('/api/admin/products'),
-        apiRequest<{ suppliers: SupplierLite[] }>('/api/admin/suppliers'),
+        apiRequest<{
+          pricingConfig?: PricingConfig;
+          categories: AdminCategory[];
+          products: AdminProduct[];
+        }>('/api/admin/products'),
+        apiRequest<{ suppliers: SupplierLiteOption[] }>('/api/admin/suppliers'),
       ]);
+      if (pRes.pricingConfig) {
+        setPricingConfig(pRes.pricingConfig);
+      }
       setCategories(pRes.categories);
       setProducts(pRes.products);
       setSuppliers(sRes.suppliers);
-      setOfferProduct((prev) =>
-        prev ? (pRes.products.find((item) => item.id === prev.id) ?? null) : null,
-      );
-      setNewOffer((prev) =>
-        prev.supplierId || !sRes.suppliers[0] ? prev : { ...prev, supplierId: sRes.suppliers[0].id },
-      );
+      setOfferProduct((prev) => {
+        if (!prev) return null;
+        const fresh = pRes.products.find((item) => item.id === prev.id) ?? null;
+        if (fresh) {
+          setModalOffers(toLinkedOfferDrafts(fresh.offers));
+        }
+        return fresh;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không tải được sản phẩm');
     } finally {
@@ -225,7 +364,7 @@ export function AdminProducts() {
     (p) => p.costVnd,
     (p) => p.priceVnd,
     (p) => p.priceVnd - p.costVnd,
-    (p) => p.stockAvailable,
+    (p) => getSupplierStockSortValue(p),
     (p) => p.saleStatus,
     (p) => p.saleStatus !== 'archived',
     (p) => p.saleStatus === 'out_of_stock',
@@ -243,7 +382,14 @@ export function AdminProducts() {
 
   const openCreate = () => {
     setEditingId(null);
-    setForm({ ...EMPTY_FORM, categoryId: categories[0]?.id ?? '' });
+    setForm({
+      ...EMPTY_FORM,
+      categoryId: categories[0]?.id ?? '',
+      marginPct: String(pricingConfig.defaultMarginPct ?? 15),
+    });
+    setLinkSupplierEnabled(false);
+    setFormOffers([]);
+    setAutoFilledFrom(null);
     setFormOpen(true);
   };
 
@@ -258,7 +404,7 @@ export function AdminProducts() {
       logoUrl: p.logoUrl ?? '',
       fulfillmentMode: p.fulfillmentMode,
       pricingMode: p.pricingMode,
-      marginPct: p.marginPct !== null ? String(p.marginPct) : '15',
+      marginPct: p.marginPct !== null ? String(p.marginPct) : String(pricingConfig.defaultMarginPct ?? 15),
       costVnd: String(p.costVnd),
       priceVnd: String(p.priceVnd),
       saleStatus: p.saleStatus,
@@ -282,7 +428,88 @@ export function AdminProducts() {
         isActive: v.isActive,
       })),
     });
+    setLinkSupplierEnabled(p.offers.length > 0);
+    setFormOffers(toLinkedOfferDrafts(p.offers));
+    setAutoFilledFrom(null);
     setFormOpen(true);
+  };
+
+  const applySupplierInfoToForm = (source: {
+    supplierName: string;
+    name: string;
+    shortDescription?: string;
+    description?: string;
+    costVnd: number;
+    available: boolean;
+  }) => {
+    setForm((prev) => {
+      const selectedCat = categories.find((c) => c.id === prev.categoryId);
+      const effectiveMargin =
+        prev.pricingMode === 'auto_margin'
+          ? Number(prev.marginPct) || pricingConfig.defaultMarginPct
+          : selectedCat?.defaultMarginPct ?? pricingConfig.defaultMarginPct;
+      const suggestedPrice =
+        source.costVnd > 0
+          ? roundUpTo1000(source.costVnd * (1 + Math.max(0, effectiveMargin) / 100))
+          : Number(prev.priceVnd) || 0;
+      const cleanName = source.name.trim();
+      const shortDesc =
+        source.shortDescription?.trim() ||
+        (source.description ? source.description.trim().slice(0, 200) : prev.shortDescription);
+      const hasBackupInStock = formOffers.some(
+        (o) => o.isActive && (o.stockCount === null || o.stockCount > 0),
+      );
+      return {
+        ...prev,
+        name: cleanName || prev.name,
+        slug: !editingId && cleanName ? slugifyVietnamese(cleanName) : prev.slug,
+        shortDescription: shortDesc,
+        description: source.description?.trim() || prev.description,
+        fulfillmentMode:
+          prev.fulfillmentMode === 'stock_then_supplier' ? 'stock_then_supplier' : 'supplier',
+        costVnd: String(Math.max(0, Math.round(source.costVnd))),
+        priceVnd: String(suggestedPrice),
+        saleStatus: !source.available && !hasBackupInStock ? 'out_of_stock' : 'active',
+      };
+    });
+    setAutoFilledFrom(`${source.supplierName} — ${source.name}`);
+    showToast('Đã điền thông tin từ NCC. Bạn có thể sửa lại tên, mô tả hoặc giá hiển thị.');
+  };
+
+  const handleApplyDraftOfferToForm = (
+    offer: LinkedOfferDraft,
+    sourceItem?: AggregatedCatalogItem,
+  ) => {
+    const matchedCatalog =
+      sourceItem ??
+      catalogState.items.find(
+        (i) =>
+          i.supplierId === offer.supplierId && i.externalProductId === offer.externalProductId,
+      );
+    applySupplierInfoToForm({
+      supplierName: offer.supplierName,
+      name: matchedCatalog?.name || offer.externalProductName || offer.externalProductId,
+      shortDescription: matchedCatalog?.shortDescription,
+      description: matchedCatalog?.description,
+      costVnd: offer.costVnd,
+      available:
+        matchedCatalog !== undefined
+          ? matchedCatalog.available
+          : offer.stockCount === null || offer.stockCount > 0,
+    });
+  };
+
+  const handleToggleLinkSupplier = () => {
+    const next = !linkSupplierEnabled;
+    setLinkSupplierEnabled(next);
+    if (next) {
+      setForm((prev) => ({
+        ...prev,
+        fulfillmentMode:
+          prev.fulfillmentMode === 'stock_then_supplier' ? 'stock_then_supplier' : 'supplier',
+      }));
+      void loadAllSupplierCatalog(undefined, false);
+    }
   };
 
   const addVariantRow = () => {
@@ -357,6 +584,9 @@ export function AdminProducts() {
       warrantyDuration: Number(form.warrantyDuration),
       lowStockThreshold: Number(form.lowStockThreshold),
       variants: cleanedVariants,
+      ...(linkSupplierEnabled || (editingId && formOffers.length === 0)
+        ? { offers: linkSupplierEnabled ? serializeOffersForApi(formOffers) : [] }
+        : {}),
     };
     try {
       if (editingId) {
@@ -441,54 +671,76 @@ export function AdminProducts() {
     }
   };
 
-  const handleAddOffer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!offerProduct) return;
+  const handleSyncAllSuppliers = async () => {
+    setSyncingAll(true);
     try {
-      await apiRequest(`/api/admin/products/${offerProduct.id}/offers`, {
-        method: 'POST',
-        body: JSON.stringify({
-          supplierId: newOffer.supplierId,
-          externalProductId: newOffer.externalProductId.trim(),
-          priority: Number(newOffer.priority),
-          costVnd: Number(newOffer.costVnd),
-          isActive: true,
-        }),
-      });
-      showToast('Đã gắn nguồn NCC.');
-      setNewOffer((prev) => ({ ...prev, externalProductId: '' }));
-      await load();
-    } catch (err) {
-      showError(err);
-    }
-  };
-
-  const handleDeleteOffer = async (productId: string, offerId: string) => {
-    try {
-      await apiRequest(`/api/admin/products/${productId}/offers/${offerId}`, { method: 'DELETE' });
-      showToast('Đã gỡ nguồn NCC.');
-      await load();
-    } catch (err) {
-      showError(err);
-    }
-  };
-
-  const handleFetchSupCatalog = async () => {
-    if (!newOffer.supplierId) return;
-    setSupCatalogLoading(true);
-    try {
-      const res = await apiRequest<{ items: SupplierCatalogItem[] }>(
-        `/api/admin/suppliers/${newOffer.supplierId}/catalog`,
+      const res = await apiRequest<{
+        syncedBalances: number;
+        checkedProducts: number;
+        updatedProducts: number;
+        pausedProducts: number;
+      }>('/api/admin/suppliers/sync-now', { method: 'POST' });
+      showToast(
+        `Đã đồng bộ ${res.checkedProducts} SP (${res.updatedProducts} cập nhật, ${res.pausedProducts} tạm dừng/hết hàng).`,
       );
-      setSupCatalog(res.items);
-      showToast(`Đã tải ${res.items.length} sản phẩm từ NCC.`, 'info');
+      await load();
+      await refreshBadges();
     } catch (err) {
       showError(err);
     } finally {
-      setSupCatalogLoading(false);
+      setSyncingAll(false);
     }
   };
 
+  const openOfferModal = (p: AdminProduct) => {
+    setOfferProduct(p);
+    setModalOffers(toLinkedOfferDrafts(p.offers));
+    void loadAllSupplierCatalog(undefined, false);
+  };
+
+  const handleSaveModalOffers = async () => {
+    if (!offerProduct) return;
+    setSavingOffers(true);
+    try {
+      await apiRequest(`/api/admin/products/${offerProduct.id}/offers`, {
+        method: 'PUT',
+        body: JSON.stringify({ offers: serializeOffersForApi(modalOffers) }),
+      });
+      showToast(`Đã lưu ${modalOffers.length} nguồn NCC cho "${offerProduct.name}".`);
+      await load();
+      await refreshBadges();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setSavingOffers(false);
+    }
+  };
+
+  const handleSyncProductOffers = async (productId: string) => {
+    setSyncingOffersId(productId);
+    try {
+      const res = await apiRequest<{
+        updatedProducts: number;
+        pausedProducts: number;
+      }>(`/api/admin/products/${productId}/sync-offers`, { method: 'POST' });
+      showToast(
+        res.pausedProducts > 0
+          ? 'Đã kiểm tra tồn NCC: sản phẩm đã chuyển sang tạm dừng/hết hàng.'
+          : 'Đã cập nhật tồn kho & giá vốn từ NCC.',
+      );
+      await load();
+      await refreshBadges();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setSyncingOffersId(null);
+    }
+  };
+
+  const primaryFormOffer = linkSupplierEnabled ? (formOffers[0] ?? null) : null;
+  const primaryFormOriginalLabel = primaryFormOffer
+    ? formatOriginalPrice(primaryFormOffer.originalPrice, primaryFormOffer.originalCurrency)
+    : null;
   const previewCost = Number(form.costVnd) || 0;
   const previewPrice = Number(form.priceVnd) || 0;
   const previewProfit = previewPrice - previewCost;
@@ -500,6 +752,15 @@ export function AdminProducts() {
         title="Sản phẩm & nguồn NCC"
         description="Quản lý danh mục, giá bán, chính sách bảo hành và liên kết nhiều nhà cung cấp theo độ ưu tiên."
       >
+        <button
+          type="button"
+          disabled={syncingAll}
+          onClick={() => void handleSyncAllSuppliers()}
+          className={ROW_BUTTON_CLASS}
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'motion-safe:animate-spin' : ''}`} />
+          Đồng bộ NCC
+        </button>
         <Link to="/admin/categories" className={ROW_BUTTON_CLASS}>
           <FolderPlus className="h-3.5 w-3.5" /> Danh mục ({categories.length})
         </Link>
@@ -569,7 +830,7 @@ export function AdminProducts() {
             { label: 'Giá vốn', numeric: true },
             { label: 'Giá bán', numeric: true },
             { label: 'Lãi dự kiến', numeric: true },
-            { label: 'Kho', numeric: true },
+            { label: 'Kho / Tồn NCC', numeric: true },
             { label: 'Trạng thái' },
             { label: 'Hiển thị' },
             { label: 'Hết hàng' },
@@ -596,8 +857,16 @@ export function AdminProducts() {
                     <div className="min-w-0">
                       <div className="font-semibold text-zinc-950 dark:text-zinc-100">{p.name}</div>
                       <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                        {p.categoryName} · {FULFILLMENT_LABELS[p.fulfillmentMode] ?? p.fulfillmentMode} ·{' '}
-                        {p.offers.length} NCC
+                        {p.categoryName} · {FULFILLMENT_LABELS[p.fulfillmentMode] ?? p.fulfillmentMode}
+                        {p.offers.length > 0 && (
+                          <>
+                            {' · '}
+                            <span className="text-cyan-700 dark:text-cyan-400">
+                              Chính: {p.offers[0].supplierName}
+                              {p.offers.length > 1 ? ` (+${p.offers.length - 1} dự phòng)` : ''}
+                            </span>
+                          </>
+                        )}
                         {p.variants && p.variants.length > 0 && ` · ${p.variants.length} biến thể`}
                       </div>
                       {p.pauseReason && (
@@ -610,7 +879,12 @@ export function AdminProducts() {
                   </div>
                 </td>
                 <td className="font-mono-num py-3.5 pr-4 text-right text-xs text-zinc-500 dark:text-zinc-400">
-                  {formatVnd(p.costVnd)}
+                  <div>{formatVnd(p.costVnd)}</div>
+                  {getPrimaryOfferPriceHint(p) && (
+                    <div className="mt-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      {getPrimaryOfferPriceHint(p)}
+                    </div>
+                  )}
                 </td>
                 <td className="font-mono-num py-3.5 pr-4 text-right text-xs font-semibold">
                   {(() => {
@@ -633,7 +907,56 @@ export function AdminProducts() {
                 >
                   {formatVnd(profit)}
                 </td>
-                <td className="font-mono-num py-3.5 pr-4 text-right text-xs">{p.stockAvailable}</td>
+                <td className="font-mono-num py-3.5 pr-4 text-right text-xs">
+                  {(() => {
+                    if (p.fulfillmentMode === 'stock' || p.offers.length === 0) {
+                      return p.stockAvailable;
+                    }
+                    const sortedOffers = [...p.offers].sort((a, b) => a.priority - b.priority);
+                    const activeOffers = sortedOffers.filter(
+                      (o) => o.isActive && o.supplierIsActive !== false,
+                    );
+                    const primary = activeOffers[0];
+                    const inStockBackup = activeOffers
+                      .slice(1)
+                      .find((o) => o.stockCount === null || o.stockCount > 0);
+                    const anyInStock = activeOffers.some(
+                      (o) => o.stockCount === null || o.stockCount > 0,
+                    );
+
+                    const primaryOos =
+                      primary && primary.stockCount !== null && primary.stockCount === 0;
+                    const supplierBadge = !anyInStock ? (
+                      <span className="inline-flex rounded-full border border-rose-500/25 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                        NCC: 0 (Hết)
+                      </span>
+                    ) : primaryOos && inStockBackup ? (
+                      <span className="inline-flex rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        DP: {inStockBackup.stockCount === null ? 'Còn' : inStockBackup.stockCount}
+                      </span>
+                    ) : primary?.stockCount === null ? (
+                      <span className="inline-flex rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                        NCC: Còn
+                      </span>
+                    ) : (
+                      <span className="inline-flex rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        NCC: {primary?.stockCount ?? 0}
+                      </span>
+                    );
+
+                    if (p.fulfillmentMode === 'stock_then_supplier') {
+                      return (
+                        <div className="inline-flex flex-col items-end gap-1">
+                          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                            Kho: {p.stockAvailable}
+                          </span>
+                          {supplierBadge}
+                        </div>
+                      );
+                    }
+                    return supplierBadge;
+                  })()}
+                </td>
                 <td className="py-3.5 pr-4">
                   <span
                     className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
@@ -695,10 +1018,7 @@ export function AdminProducts() {
                     )}
                     <button
                       type="button"
-                      onClick={() => {
-                        setOfferProduct(p);
-                        setSupCatalog([]);
-                      }}
+                      onClick={() => openOfferModal(p)}
                       className={ROW_BUTTON_CLASS}
                     >
                       <Link2 className="h-3.5 w-3.5" /> NCC ({p.offers.length})
@@ -734,6 +1054,52 @@ export function AdminProducts() {
           size="xl"
         >
           <form onSubmit={handleSave} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="space-y-3 rounded-2xl border border-cyan-500/25 bg-cyan-500/[0.04] p-4 sm:col-span-2 dark:border-cyan-400/25 dark:bg-cyan-400/[0.05]">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                    Liên kết sản phẩm nhà cung cấp
+                  </h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Duyệt sản phẩm từ tất cả nhà cung cấp, tự động điền thông tin hiển thị, theo dõi tồn kho NCC, giá USD gốc và gắn nguồn dự phòng khi nguồn chính hết hàng.
+                  </p>
+                </div>
+                <Switch
+                  checked={linkSupplierEnabled}
+                  label="Bật liên kết sản phẩm nhà cung cấp"
+                  onChange={handleToggleLinkSupplier}
+                />
+              </div>
+
+              {autoFilledFrom && linkSupplierEnabled && (
+                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200">
+                  Đã tự động điền từ <strong>{autoFilledFrom}</strong>. Bạn hoàn toàn có thể chỉnh sửa lại tên sản phẩm, slug, mô tả hoặc giá bán hiển thị cho khách hàng ở bên dưới.
+                </div>
+              )}
+
+              {linkSupplierEnabled && (
+                <SupplierOfferLinker
+                  offers={formOffers}
+                  onChangeOffers={(next) => {
+                    setFormOffers(next);
+                    if (next.length > 0) {
+                      setForm((prev) => ({
+                        ...prev,
+                        fulfillmentMode:
+                          prev.fulfillmentMode === 'stock_then_supplier'
+                            ? 'stock_then_supplier'
+                            : 'supplier',
+                      }));
+                    }
+                  }}
+                  suppliers={suppliers}
+                  catalog={catalogState}
+                  onLoadCatalog={(supplierId) => void loadAllSupplierCatalog(supplierId, true)}
+                  onApplyToForm={handleApplyDraftOfferToForm}
+                />
+              )}
+            </div>
+
             <div className="sm:col-span-2">
               <LogoUploader
                 value={form.logoUrl}
@@ -847,14 +1213,42 @@ export function AdminProducts() {
               />
             </div>
             <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs sm:col-span-2 dark:border-zinc-800 dark:bg-zinc-950/60">
-              Lợi nhuận dự kiến:{' '}
-              <strong
-                className={`font-mono-num ${
-                  previewProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
-                }`}
-              >
-                {formatVnd(previewProfit)} ({previewMargin}%)
-              </strong>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Lợi nhuận dự kiến:{' '}
+                  <strong
+                    className={`font-mono-num ${
+                      previewProfit >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-red-600 dark:text-red-400'
+                    }`}
+                  >
+                    {formatVnd(previewProfit)} ({previewMargin}%)
+                  </strong>
+                </span>
+                {primaryFormOffer && (
+                  <span className="text-[11px] text-zinc-600 dark:text-zinc-300">
+                    Nguồn chính: <strong>{primaryFormOffer.supplierName}</strong>
+                    {primaryFormOriginalLabel && (
+                      <>
+                        {' · '}Giá gốc:{' '}
+                        <strong className="font-mono-num text-emerald-700 dark:text-emerald-300">
+                          {primaryFormOriginalLabel}
+                        </strong>
+                      </>
+                    )}
+                    {' · '}Tồn NCC:{' '}
+                    <strong className="font-mono-num">
+                      {primaryFormOffer.stockCount === null
+                        ? 'Còn hàng'
+                        : primaryFormOffer.stockCount === 0
+                          ? 'Hết hàng (0)'
+                          : primaryFormOffer.stockCount}
+                    </strong>
+                    {formOffers.length > 1 && ` · +${formOffers.length - 1} nguồn dự phòng`}
+                  </span>
+                )}
+              </div>
             </div>
             {form.pricingMode === 'auto_margin' && (
               <div className="space-y-1">
@@ -1116,142 +1510,45 @@ export function AdminProducts() {
           size="xl"
         >
           <div className="space-y-4">
-            <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
-              {offerProduct.offers.length === 0 ? (
-                <div className="p-4 text-xs text-zinc-500">Chưa gắn nguồn NCC nào.</div>
-              ) : (
-                offerProduct.offers.map((offer) => (
-                  <div
-                    key={offer.id}
-                    className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
-                  >
-                    <div>
-                      <span className="font-mono-num mr-2 rounded bg-cyan-500/10 px-1.5 py-0.5 text-xs font-semibold text-cyan-700 dark:text-cyan-300">
-                        #{offer.priority}
-                      </span>
-                      <strong>{offer.supplierName}</strong>
-                      <span className="ml-2 font-mono-num text-xs text-zinc-500">
-                        ID: {offer.externalProductId}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono-num text-xs font-semibold">
-                        {formatVnd(offer.costVnd)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteOffer(offerProduct.id, offer.id)}
-                        className="cursor-pointer text-xs font-medium text-red-600 hover:underline dark:text-red-400"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+            <SupplierOfferLinker
+              offers={modalOffers}
+              onChangeOffers={setModalOffers}
+              suppliers={suppliers}
+              catalog={catalogState}
+              onLoadCatalog={(supplierId) => void loadAllSupplierCatalog(supplierId, true)}
+            />
 
-            <form onSubmit={handleAddOffer} className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1.5fr_1fr_80px_110px_auto]">
-              <select
-                required
-                value={newOffer.supplierId}
-                onChange={(e) => {
-                  setNewOffer({ ...newOffer, supplierId: e.target.value });
-                  setSupCatalog([]);
-                }}
-                className="input-field"
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+              <button
+                type="button"
+                disabled={syncingOffersId === offerProduct.id || offerProduct.offers.length === 0}
+                onClick={() => void handleSyncProductOffers(offerProduct.id)}
+                className={ROW_BUTTON_CLASS}
               >
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.hasApiKey ? 'Có key' : 'Chưa key'})
-                  </option>
-                ))}
-              </select>
-              <input
-                required
-                value={newOffer.externalProductId}
-                onChange={(e) => setNewOffer({ ...newOffer, externalProductId: e.target.value })}
-                placeholder="ID SP tại NCC"
-                className="input-field font-mono-num"
-              />
-              <input
-                required
-                type="number"
-                min={1}
-                value={newOffer.priority}
-                onChange={(e) => setNewOffer({ ...newOffer, priority: e.target.value })}
-                placeholder="Ưu tiên"
-                title="Độ ưu tiên (nhỏ hơn chạy trước)"
-                className="input-field font-mono-num"
-              />
-              <input
-                type="number"
-                min={0}
-                value={newOffer.costVnd}
-                onChange={(e) => setNewOffer({ ...newOffer, costVnd: e.target.value })}
-                placeholder="Giá vốn"
-                className="input-field font-mono-num"
-              />
-              <button type="submit" className="btn-primary cursor-pointer px-4 py-2 text-sm">
-                Gắn
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    syncingOffersId === offerProduct.id ? 'motion-safe:animate-spin' : ''
+                  }`}
+                />
+                Kiểm tra tồn &amp; giá ngay
               </button>
-            </form>
-
-            <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={supCatalogLoading}
-                  onClick={() => void handleFetchSupCatalog()}
-                  className={ROW_BUTTON_CLASS}
+                  onClick={() => setOfferProduct(null)}
+                  className="btn-secondary cursor-pointer px-4 py-2 text-sm"
                 >
-                  <Search className="h-3.5 w-3.5" />
-                  {supCatalogLoading ? 'Đang tải danh mục NCC...' : 'Tải danh mục NCC để chọn nhanh'}
+                  Đóng
                 </button>
-                {supCatalog.length > 0 && (
-                  <input
-                    value={supCatalogSearch}
-                    onChange={(e) => setSupCatalogSearch(e.target.value)}
-                    placeholder="Lọc SP trong danh mục NCC..."
-                    className="input-field sm:w-64"
-                  />
-                )}
+                <button
+                  type="button"
+                  disabled={savingOffers}
+                  onClick={() => void handleSaveModalOffers()}
+                  className="btn-primary cursor-pointer px-4 py-2 text-sm"
+                >
+                  {savingOffers ? 'Đang lưu...' : 'Lưu danh sách NCC'}
+                </button>
               </div>
-              {supCatalog.length > 0 && (
-                <div className="scrollbar-thin max-h-56 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-                  <table className="w-full text-left text-xs">
-                    <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
-                      {supCatalog
-                        .filter((item) =>
-                          item.name.toLowerCase().includes(supCatalogSearch.trim().toLowerCase()),
-                        )
-                        .slice(0, 60)
-                        .map((item) => (
-                          <tr key={item.externalProductId} className="hover:bg-zinc-50 dark:hover:bg-white/[0.03]">
-                            <td className="px-3 py-2 font-mono-num">{item.externalProductId}</td>
-                            <td className="px-3 py-2 font-medium">{item.name}</td>
-                            <td className="px-3 py-2 text-right font-mono-num">{formatVnd(item.costVnd)}</td>
-                            <td className="px-3 py-2 text-right">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setNewOffer((prev) => ({
-                                    ...prev,
-                                    externalProductId: item.externalProductId,
-                                    costVnd: String(item.costVnd),
-                                  }))
-                                }
-                                className="cursor-pointer font-semibold text-cyan-600 hover:underline dark:text-cyan-400"
-                              >
-                                Chọn
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
             </div>
           </div>
         </Modal>

@@ -461,10 +461,131 @@ adminSupplierRoutes.post('/sync-now', async (c) => {
   return c.json({ ok: true, syncedBalances, failedBalances, ...priceSummary });
 });
 
+adminSupplierRoutes.get('/catalog', async (c) => {
+  const filterSupplierId = c.req.query('supplierId')?.trim();
+  const [usdVndRate, idrVndRate, suppliersRes] = await Promise.all([
+    getSetting<number>(c.env.DB, 'pricing.usd_vnd_rate', 25_500),
+    getSetting<number>(c.env.DB, 'pricing.idr_vnd_rate', 1.65),
+    filterSupplierId
+      ? c.env.DB.prepare(
+          `SELECT id, code, name, adapter_key, base_url, api_key_encrypted, badge_color,
+                  api_key_encrypted IS NOT NULL AS has_api_key
+           FROM suppliers
+           WHERE id = ?1`,
+        )
+          .bind(filterSupplierId)
+          .all<{
+            id: string;
+            code: string;
+            name: string;
+            adapter_key: string;
+            base_url: string;
+            api_key_encrypted: string | null;
+            badge_color: string | null;
+            has_api_key: number;
+          }>()
+      : c.env.DB.prepare(
+          `SELECT id, code, name, adapter_key, base_url, api_key_encrypted, badge_color,
+                  api_key_encrypted IS NOT NULL AS has_api_key
+           FROM suppliers
+           WHERE is_active = 1 AND TRIM(base_url) != ''
+           ORDER BY sort_order ASC, name ASC
+           LIMIT 40`,
+        ).all<{
+          id: string;
+          code: string;
+          name: string;
+          adapter_key: string;
+          base_url: string;
+          api_key_encrypted: string | null;
+          badge_color: string | null;
+          has_api_key: number;
+        }>(),
+  ]);
+
+  const targetSuppliers = suppliersRes.results;
+  const nowMs = Date.now();
+  const settled = await Promise.allSettled(
+    targetSuppliers.map(async (sup) => {
+      const adapter = getSupplierAdapter(sup.adapter_key);
+      if (!adapter || !adapter.listCatalog) {
+        throw new Error(`Adapter ${sup.adapter_key} does not expose catalog listing`);
+      }
+      const apiKey = sup.api_key_encrypted
+        ? await decryptSecret(sup.api_key_encrypted, c.env.DELIVERY_KEY)
+        : '';
+      const rawItems = await adapter.listCatalog({
+        baseUrl: sup.base_url,
+        apiKey,
+        usdVndRate,
+        idrVndRate,
+        timeoutMs: 8_000,
+      });
+      return { sup, rawItems };
+    }),
+  );
+
+  const items: Array<Record<string, unknown>> = [];
+  const failedSuppliers: Array<Record<string, unknown>> = [];
+  let succeededSuppliers = 0;
+
+  settled.forEach((entry, idx) => {
+    const sup = targetSuppliers[idx];
+    if (entry.status === 'fulfilled') {
+      succeededSuppliers += 1;
+      for (const item of entry.value.rawItems) {
+        const hasForeign = item.currency !== 'VND' && item.currency !== 'VNĐ';
+        items.push({
+          supplierId: sup.id,
+          supplierCode: sup.code,
+          supplierName: sup.name,
+          supplierBadgeColor: sup.badge_color ?? null,
+          hasApiKey: sup.has_api_key === 1,
+          externalProductId: item.externalProductId,
+          name: item.name,
+          shortDescription: item.shortDescription ?? '',
+          description: item.description ?? '',
+          costVnd: item.costVnd,
+          originalPrice: hasForeign
+            ? item.originalPrice
+            : item.originalPriceUsd ?? item.originalPrice,
+          currency: hasForeign
+            ? item.currency
+            : item.originalPriceUsd
+              ? 'USD'
+              : item.currency,
+          originalPriceUsd: item.originalPriceUsd ?? null,
+          stockCount: item.available ? item.stockCount : 0,
+          available: item.available,
+          deliveryType: item.deliveryType ?? null,
+        });
+      }
+    } else {
+      failedSuppliers.push({
+        supplierId: sup.id,
+        supplierCode: sup.code,
+        supplierName: sup.name,
+        hasApiKey: sup.has_api_key === 1,
+        error: entry.reason instanceof Error ? entry.reason.message : String(entry.reason),
+      });
+    }
+  });
+
+  return c.json({
+    usdVndRate,
+    idrVndRate,
+    fetchedAt: nowMs,
+    totalSuppliers: targetSuppliers.length,
+    succeededSuppliers,
+    failedSuppliers,
+    items,
+  });
+});
+
 adminSupplierRoutes.get('/:id/catalog', async (c) => {
   const id = c.req.param('id');
   const sup = await c.env.DB.prepare(
-    'SELECT id, code, name, adapter_key, base_url, api_key_encrypted FROM suppliers WHERE id = ?1',
+    'SELECT id, code, name, adapter_key, base_url, api_key_encrypted, badge_color FROM suppliers WHERE id = ?1',
   )
     .bind(id)
     .first<{
@@ -474,6 +595,7 @@ adminSupplierRoutes.get('/:id/catalog', async (c) => {
       adapter_key: string;
       base_url: string;
       api_key_encrypted: string | null;
+      badge_color: string | null;
     }>();
   if (!sup) {
     return c.json({ error: 'Supplier not found' }, 404);
@@ -490,5 +612,10 @@ adminSupplierRoutes.get('/:id/catalog', async (c) => {
     ? await decryptSecret(sup.api_key_encrypted, c.env.DELIVERY_KEY)
     : '';
   const items = await adapter.listCatalog({ baseUrl: sup.base_url, apiKey, usdVndRate, idrVndRate });
-  return c.json({ supplier: { id: sup.id, code: sup.code, name: sup.name }, items });
+  return c.json({
+    usdVndRate,
+    idrVndRate,
+    supplier: { id: sup.id, code: sup.code, name: sup.name, badgeColor: sup.badge_color ?? null },
+    items,
+  });
 });

@@ -567,4 +567,243 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
     await sendAdminTelegramAlert(ctx.env, '[TEST] Should be skipped');
     expect(telegramCalls).toHaveLength(0);
   });
+
+  it('aggregates all active supplier catalogs, supports product creation with primary/backup offers, and handles FK-safe updates', async () => {
+    await ctx.env.DB.prepare('UPDATE suppliers SET is_active = 0').run();
+    await ctx.seedSupplier({ id: 'sup_cat_a', code: 'cata', adapterKey: 'storebat' });
+    await ctx.seedSupplier({ id: 'sup_cat_b', code: 'catb', adapterKey: 'aitools' });
+    await ctx.seedSupplier({ id: 'sup_cat_bad', code: 'catbad', adapterKey: 'bitestore_missing' });
+    await ctx.env.DB.prepare(
+      `UPDATE suppliers SET base_url = 'https://cata.test', name = 'Cat A USD' WHERE id = 'sup_cat_a'`,
+    ).run();
+    await ctx.env.DB.prepare(
+      `UPDATE suppliers SET base_url = 'https://catb.test', name = 'Cat B VND' WHERE id = 'sup_cat_b'`,
+    ).run();
+    await ctx.env.DB.prepare(
+      `UPDATE suppliers SET base_url = 'https://bad.test', name = 'Broken Sup', adapter_key = 'storebat' WHERE id = 'sup_cat_bad'`,
+    ).run();
+
+    let supAStock = 12;
+    let supBStock = 5;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('https://cata.test')) {
+        return new Response(
+          JSON.stringify({
+            products: [
+              {
+                id: 'a_1',
+                name: 'Original Supplier ChatGPT',
+                short_description: 'Short desc from A',
+                description: 'Full description from A',
+                price: { amount: 2.5, currency: 'USD' },
+                stock: supAStock,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://catb.test')) {
+        return new Response(
+          JSON.stringify({
+            products: [
+              {
+                id: 'b_1',
+                name: 'Backup ChatGPT VND',
+                price_vnd: 68000,
+                price_usd: 2.65,
+                stock: supBStock,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://bad.test')) {
+        return new Response(JSON.stringify({ error: 'boom' }), { status: 500 });
+      }
+      return hub.fetch(input as Request, init);
+    }) as typeof fetch;
+
+    const catRes = await admin.send('/api/admin/suppliers/catalog');
+    expect(catRes.status).toBe(200);
+    const catData = (await catRes.json()) as {
+      totalSuppliers: number;
+      succeededSuppliers: number;
+      failedSuppliers: Array<{ supplierId: string }>;
+      items: Array<{
+        supplierId: string;
+        externalProductId: string;
+        name: string;
+        costVnd: number;
+        originalPrice: number;
+        currency: string;
+        originalPriceUsd: number | null;
+        stockCount: number | null;
+        description: string;
+      }>;
+    };
+    expect(catData.totalSuppliers).toBe(3);
+    expect(catData.succeededSuppliers).toBe(2);
+    expect(catData.failedSuppliers).toHaveLength(1);
+    expect(catData.failedSuppliers[0].supplierId).toBe('sup_cat_bad');
+    const itemA = catData.items.find((i) => i.externalProductId === 'a_1')!;
+    expect(itemA).toMatchObject({
+      supplierId: 'sup_cat_a',
+      originalPrice: 2.5,
+      currency: 'USD',
+      originalPriceUsd: 2.5,
+      stockCount: 12,
+      description: 'Full description from A',
+    });
+    const itemB = catData.items.find((i) => i.externalProductId === 'b_1')!;
+    expect(itemB).toMatchObject({
+      supplierId: 'sup_cat_b',
+      costVnd: 68000,
+      originalPrice: 2.65,
+      currency: 'USD',
+      originalPriceUsd: 2.65,
+      stockCount: 5,
+    });
+
+    const createRes = await admin.sendJson('POST', '/api/admin/products', {
+      categoryId: 'cat_ai',
+      slug: 'linked-chatgpt-custom',
+      name: 'ChatGPT Custom Display Name',
+      shortDescription: 'Admin edited short desc',
+      description: 'Admin edited full desc',
+      fulfillmentMode: 'supplier',
+      pricingMode: 'fixed',
+      costVnd: itemA.costVnd,
+      priceVnd: 99000,
+      offers: [
+        {
+          supplierId: 'sup_cat_a',
+          externalProductId: 'a_1',
+          externalProductName: itemA.name,
+          priority: 1,
+          costVnd: itemA.costVnd,
+          originalPrice: itemA.originalPrice,
+          originalCurrency: itemA.currency,
+          stockCount: itemA.stockCount,
+          isActive: true,
+        },
+        {
+          supplierId: 'sup_cat_b',
+          externalProductId: 'b_1',
+          externalProductName: itemB.name,
+          priority: 2,
+          costVnd: itemB.costVnd,
+          originalPrice: itemB.originalPrice,
+          originalCurrency: itemB.currency,
+          stockCount: itemB.stockCount,
+          isActive: true,
+        },
+      ],
+    });
+    expect(createRes.status).toBe(201);
+    const { id: prodId } = (await createRes.json()) as { id: string };
+
+    const adminProdsRes = await admin.send('/api/admin/products');
+    const adminProds = (await adminProdsRes.json()) as {
+      pricingConfig: { defaultMarginPct: number; usdVndRate: number };
+      products: Array<{
+        id: string;
+        name: string;
+        offers: Array<{
+          id: string;
+          supplierId: string;
+          externalProductName: string;
+          originalPrice: number | null;
+          originalCurrency: string | null;
+          stockCount: number | null;
+          priority: number;
+        }>;
+      }>;
+    };
+    expect(adminProds.pricingConfig.defaultMarginPct).toBe(15);
+    const createdProd = adminProds.products.find((p) => p.id === prodId)!;
+    expect(createdProd.name).toBe('ChatGPT Custom Display Name');
+    expect(createdProd.offers).toHaveLength(2);
+    expect(createdProd.offers[0]).toMatchObject({
+      externalProductName: 'Original Supplier ChatGPT',
+      originalPrice: 2.5,
+      originalCurrency: 'USD',
+      stockCount: 12,
+      priority: 1,
+    });
+
+    const pubRaw = await (await send(ctx, '/api/catalog/products')).text();
+    expect(pubRaw).not.toContain('originalPrice');
+    expect(pubRaw).not.toContain('sup_cat_a');
+    expect(pubRaw).not.toContain('stockCount');
+    const pubJson = JSON.parse(pubRaw) as { products: Array<{ id: string; inStock: boolean }> };
+    expect(pubJson.products.find((p) => p.id === prodId)?.inStock).toBe(true);
+
+    const now = Date.now();
+    await ctx.env.DB.prepare(
+      `INSERT INTO orders (id, order_code, user_id, status, payment_method, payment_status, total_vnd, idempotency_key, created_at, updated_at)
+       VALUES ('ord_fk_1', 'TD-FK1', 'usr_1', 'delivered', 'wallet', 'paid', 99000, 'fk_1', ?1, ?1)`,
+    )
+      .bind(now)
+      .run();
+    await ctx.env.DB.prepare(
+      `INSERT INTO order_items (id, order_id, product_id, product_name, fulfillment_mode, quantity, delivered_quantity, unit_price_vnd, unit_cost_vnd, warranty_type, warranty_duration, created_at, updated_at)
+       VALUES ('oi_fk_1', 'ord_fk_1', ?1, 'ChatGPT Custom', 'supplier', 1, 1, 99000, 63750, 'none', 0, ?2, ?2)`,
+    )
+      .bind(prodId, now)
+      .run();
+    await ctx.env.DB.prepare(
+      `INSERT INTO supplier_purchases (id, order_id, order_item_id, offer_id, supplier_id, purchase_key, external_product_id, quantity_requested, quantity_delivered, unit_cost_vnd, total_cost_vnd, status, created_at, updated_at)
+       VALUES ('pur_fk_1', 'ord_fk_1', 'oi_fk_1', ?1, 'sup_cat_b', 'pk_fk_1', 'b_1', 1, 1, 68000, 68000, 'succeeded', ?2, ?2)`,
+    )
+      .bind(createdProd.offers[1].id, now)
+      .run();
+
+    const delOfferRes = await admin.send(
+      `/api/admin/products/${prodId}/offers/${createdProd.offers[1].id}`,
+      { method: 'DELETE' },
+    );
+    expect(delOfferRes.status).toBe(200);
+    const nullified = await ctx.env.DB.prepare(
+      'SELECT offer_id FROM supplier_purchases WHERE id = ?1',
+    )
+      .bind('pur_fk_1')
+      .first<{ offer_id: string | null }>();
+    expect(nullified?.offer_id).toBeNull();
+
+    supAStock = 0;
+    const syncOos = await admin.sendJson('POST', `/api/admin/products/${prodId}/sync-offers`, {});
+    expect(syncOos.status).toBe(200);
+    const pubAfterOos = (await (await send(ctx, '/api/catalog/products')).json()) as {
+      products: Array<{ id: string; inStock: boolean; saleStatus: string }>;
+    };
+    expect(pubAfterOos.products.find((p) => p.id === prodId)).toMatchObject({
+      saleStatus: 'out_of_stock',
+      inStock: false,
+    });
+
+    supBStock = 4;
+    const addBackupRes = await admin.sendJson('POST', `/api/admin/products/${prodId}/offers`, {
+      supplierId: 'sup_cat_b',
+      externalProductId: 'b_1',
+      externalProductName: 'Backup ChatGPT VND',
+      priority: 2,
+      costVnd: 68000,
+      originalPrice: 2.65,
+      originalCurrency: 'USD',
+      stockCount: 4,
+      isActive: true,
+    });
+    expect(addBackupRes.status).toBe(201);
+    expect(await addBackupRes.json()).toMatchObject({ ok: true, reopened: true });
+    const pubAfterBackup = (await (await send(ctx, '/api/catalog/products')).json()) as {
+      products: Array<{ id: string; inStock: boolean; saleStatus: string }>;
+    };
+    expect(pubAfterBackup.products.find((p) => p.id === prodId)).toMatchObject({
+      saleStatus: 'active',
+      inStock: true,
+    });
+  });
 });
