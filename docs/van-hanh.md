@@ -1,0 +1,217 @@
+# Vận hành Tiệm Digital
+
+Cách cài đặt, deploy, đổi database và xử lý sự cố. Kiến trúc nằm ở [Thiết kế hệ thống](specs/2026-12-26-tiem-digital-v2-design.md).
+
+## Các phần đang chạy
+
+| Phần | Tên trên Cloudflare | Cấu hình |
+| --- | --- | --- |
+| Giao diện | Pages `tiemdigital` | `wrangler.jsonc` |
+| API và cron | Worker `tiemdigital-v2-production` | `wrangler.worker.jsonc`, mục `env.production` |
+| Database | D1 `tiemdigital-v2-production` | binding `DB` |
+| Ảnh ticket và logo | KV | binding `TICKET_MEDIA` |
+| Tài khoản và thanh toán | Worker `tiemdigital-hub` | repo TiemDigitalFlow, `apps/hub` |
+
+Trình duyệt chỉ gọi `tiemdigital.pages.dev`. Pages chuyển `/api/*` sang Worker và `/id/*` sang hub qua service binding, nên cả ba dùng chung một tên miền.
+
+Mục `env.staging` trong `wrangler.worker.jsonc` mới là khung: tên miền và ID đều là giá trị mẫu. `scripts/deploy.mjs` sẽ từ chối deploy staging cho tới khi điền giá trị thật.
+
+## Biến môi trường và secret
+
+### Secret của Worker
+
+| Tên | Bắt buộc | Dùng cho |
+| --- | --- | --- |
+| `DELIVERY_KEY` | Có, từ 16 ký tự | Mã hóa hàng đã giao, kho, API key NCC, token bot Telegram |
+| `HUB_SECRET` | Có, từ 32 ký tự | Gọi hub và kiểm tra chữ ký báo tiền; trùng `SHOP_SECRET` của hub |
+| `TELEGRAM_BOT_TOKEN` | Không | Dự phòng khi chưa nhập bot trong trang Cài đặt |
+| `TELEGRAM_ADMIN_CHAT_ID` | Không | Dự phòng khi chưa nhập Chat ID trong trang Cài đặt |
+
+Đặt hoặc đổi một secret:
+
+```powershell
+npx wrangler secret put HUB_SECRET --config wrangler.worker.jsonc --env production
+```
+
+> ⚠️ Không đổi `DELIVERY_KEY` khi đã có dữ liệu. Đổi khóa thì kho hàng, hàng đã giao và API key NCC cũ không giải mã được nữa, và chưa có công cụ mã hóa lại. Giữ một bản sao của khóa ở nơi khác máy đang dùng.
+
+### Biến thường
+
+`ENVIRONMENT`, `APP_ORIGIN` và `HUB_URL` nằm trong `wrangler.worker.jsonc`. `APP_ORIGIN` phải đúng tên miền thật, vì địa chỉ quay về sau đăng nhập được ghép từ nó.
+
+### File trên máy
+
+| File | Dùng cho |
+| --- | --- |
+| `.dev.vars` | Secret khi chạy Worker local; tạo từ `.dev.vars.example` |
+| `.env` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` cho lệnh `wrangler` và script nhập NCC |
+
+Cả hai đã nằm trong `.gitignore`. Repo này công khai, nên không ghi khóa, mật khẩu hay dữ liệu khách vào bất kỳ file nào được commit.
+
+### Cài đặt trong trang quản trị
+
+Lưu ở bảng `system_settings`, đổi tại `/admin/settings`, có hiệu lực ngay.
+
+| Khóa | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `pricing.default_margin_pct` | 15 | % lãi khi sản phẩm và danh mục đều để trống |
+| `pricing.usd_vnd_rate` | 25.500 | Tỷ giá USD và USDT |
+| `pricing.idr_vnd_rate` | 1,65 | Tỷ giá IDR |
+| `wallet.min_topup_vnd` | 10.000 | Nạp ví tối thiểu |
+| `wallet.max_topup_vnd` | 5.000.000 | Nạp ví tối đa |
+| `support.zalo_url`, `support.telegram_url`, `support.messenger_url` | trống | Nút hỗ trợ nổi trên web |
+| `alerts.telegram_enabled` | bật | Bật tắt cảnh báo Telegram |
+| `alerts.telegram_bot_token` | trống | Token bot, đã mã hóa; ưu tiên hơn secret |
+| `alerts.telegram_chat_id` | trống | Nơi nhận cảnh báo; ưu tiên hơn secret |
+
+## Deploy
+
+1. Kiểm tra trước:
+
+   ```powershell
+   npm run typecheck && npm test && npm run build
+   ```
+
+2. Có đổi database thì chạy file đổi database trước, xem [Đổi database](#đổi-database).
+
+3. Push lên `main`. Pages nối với GitHub nên tự build và deploy giao diện.
+
+4. Có sửa `workers/**` hoặc `wrangler.worker.jsonc` thì deploy Worker:
+
+   ```powershell
+   npm run deploy -- --env=production
+   ```
+
+5. Mở <https://tiemdigital.pages.dev/api/health>, phải thấy `"ok": true`.
+
+Script deploy kiểm tra cấu hình và hai secret bắt buộc, chạy typecheck, build rồi mới deploy. Nó **không** chạy test và **không** đổi database.
+
+Pages thường xong trước Worker, nên có vài phút giao diện mới gọi API cũ. Khi thêm API mới, giữ API cũ chạy được cho tới lúc deploy xong cả hai.
+
+### Quay lại bản trước
+
+- **Worker:** lệnh dưới đây đưa Worker về bản liền trước.
+
+  ```powershell
+  npx wrangler rollback --config wrangler.worker.jsonc --env production
+  ```
+
+- **Giao diện:** Cloudflare Dashboard → Workers & Pages → `tiemdigital` → Deployments → chọn bản cũ → Rollback.
+- **Database:** không tự quay lại theo. Khôi phục từ bản sao lưu hoặc D1 Time Travel.
+
+## Đổi database
+
+`workers/db/schema.sql` luôn là cấu trúc đầy đủ mới nhất, dùng để tạo database mới. Database đã có dữ liệu thì chạy thêm từng file đổi, theo thứ tự:
+
+| File | Dành cho |
+| --- | --- |
+| `workers/db/connect-hub.sql` | Database tạo trước khi nối hub (trước commit `b6bc218`) |
+| `workers/db/migrations/2026-12-30-logos-variants.sql` | Thêm logo và biến thể sản phẩm |
+| `workers/db/migrations/2026-12-30-offer-metadata.sql` | Thêm tên và giá gốc ở NCC |
+
+- Mỗi file chỉ chạy **một lần**. Không có bảng ghi lại file nào đã chạy; chạy lại sẽ báo `duplicate column name`.
+- Ba cột `bot_url`, `badge_color`, `sort_order` của bảng `suppliers` không có file riêng. Database tạo trước commit `853943a` phải thêm tay theo `schema.sql`.
+- Production đã đủ các cột trên, kiểm tra ngày 30/12/2026.
+
+Các bước trên production:
+
+1. Sao lưu ra ngoài thư mục repo:
+
+   ```powershell
+   npx wrangler d1 export tiemdigital-v2-production --remote --config wrangler.worker.jsonc --env production --output D:\Backup\tiemdigital-v2.sql
+   ```
+
+2. Chạy file đổi:
+
+   ```powershell
+   npx wrangler d1 execute tiemdigital-v2-production --remote --config wrangler.worker.jsonc --env production --file workers/db/migrations/<ten-file>.sql
+   ```
+
+3. Deploy Worker.
+
+Khi thêm thay đổi mới: sửa `schema.sql`, tạo file `workers/db/migrations/<ngày>-<nội-dung>.sql` tương ứng, và chỉ thêm bảng hoặc cột để Worker cũ vẫn chạy được trong lúc deploy. Không chạy `seed.sql` trên production, vì file đó chứa sản phẩm mẫu.
+
+## Lịch chạy tự động
+
+| Lịch | Việc làm |
+| --- | --- |
+| Mỗi phút | Giao tối đa 10 đơn vừa nhận chuyển khoản; đóng phiếu quá hạn; hỏi lại tối đa 30 lần mua NCC đang chờ |
+| Mỗi 15 phút | Đồng bộ giá vốn và tồn kho NCC cho sản phẩm đang bán hoặc hết hàng |
+| 02:00 UTC (09:00 giờ Việt Nam) | Đối soát ví với sổ cái, xóa phiên đăng nhập hết hạn |
+
+Việc hằng ngày đi nhờ lịch 15 phút, vì gói Cloudflare miễn phí chỉ có 5 lịch cho cả tài khoản.
+
+## Nhập nhà cung cấp
+
+- **Từng NCC:** trang `/admin/suppliers`, điền địa chỉ, adapter và API key.
+- **Từ Gum Tool:** script đọc bảng `mmo_providers` trong D1 của Gum Tool, mã hóa API key rồi ghi thẳng vào D1 **production**.
+
+  ```powershell
+  $env:DELIVERY_KEY = '<khóa đang dùng trên production>'
+  node scripts/import-gumtool-suppliers.mjs
+  Remove-Item Env:DELIVERY_KEY
+  ```
+
+  Script cần `.env` của cả hai dự án. Gum Tool nằm ở chỗ khác `D:/Project/Gum/GumTool` thì đặt thêm `GUMTOOL_ROOT`. Khóa sai thì API key ghi vào sẽ không giải mã được.
+
+Trước khi bật bán, mua thử một món rẻ nhất ở mỗi NCC. Adapter được dựng từ tài liệu API và test bằng dữ liệu giả lập, nên lần mua thật đầu tiên mới xác nhận được định dạng trả về.
+
+## Cảnh báo Telegram
+
+Cài ở `/admin/settings`: dán token bot, nhắn cho bot một tin, bấm dò Chat ID, lưu rồi gửi thử.
+
+| Nhãn | Nghĩa | Việc cần làm |
+| --- | --- | --- |
+| `[CRITICAL]` | Số dư ví lệch sổ cái | Dừng cộng trừ ví tay, xem [Ví lệch sổ cái](#ví-lệch-sổ-cái) |
+| `[ERROR 500]` | API gặp lỗi chưa xử lý | Xem log Worker |
+| `[ORDER]` | Đơn đã nhận tiền nhưng giao lỗi | Xem [Đơn đã trả tiền nhưng chưa giao](#đơn-đã-trả-tiền-nhưng-chưa-giao) |
+| `[SUPPLIER]` | Lần mua không rõ kết quả, hoặc số dư NCC thấp | Kiểm tra trên trang NCC, hoặc nạp thêm tiền |
+| `[SUPPLIER_FALLBACK]` | Nguồn chính hết hàng, đang dùng nguồn dự phòng | Xem lại giá vốn và lãi |
+| `[OUT_OF_STOCK]` | Mọi nguồn đều hết, sản phẩm tự chuyển hết hàng | Thêm nguồn hoặc chờ NCC có hàng |
+| `[RESTOCKED]` | NCC có hàng, sản phẩm tự mở bán lại | Không cần làm gì |
+| `[PRICING]` | Tạm ngừng bán vì giá vốn đổi quá 30% hoặc cao hơn giá bán | Duyệt giá ở trang sản phẩm |
+| `[STOCK]` | Kho riêng sắp hết hoặc không đủ giao | Nhập kho |
+| `[MANUAL]` | Có đơn giao tay | Giao trong trang đơn hàng hoặc ticket |
+| `[TICKET]` | Khách tạo ticket mới | Trả lời ở `/admin/tickets` |
+
+Tin nhắn tiếp theo của khách trong ticket đã có thì không gửi cảnh báo, nên vẫn phải mở trang ticket hằng ngày.
+
+## Xử lý sự cố
+
+Xem log trực tiếp của Worker:
+
+```powershell
+npx wrangler tail --config wrangler.worker.jsonc --env production
+```
+
+### Đơn đã trả tiền nhưng chưa giao
+
+1. Mở đơn ở `/admin/orders`, xem danh sách lần mua NCC.
+2. Có lần mua `processing`, `uncertain` hoặc `pending_call`: tra mã mua (`purchase_key`) hoặc mã đơn trên trang NCC trước. **Không bấm thử giao lại**, vì hệ thống chỉ trừ phần hàng đã giao chứ không trừ lần mua đang chờ, nên có thể mua thêm một lần nữa.
+3. NCC đã giao: chép hàng vào ô giao tay của đơn.
+4. NCC chắc chắn không bán: đổi nguồn hoặc nhập kho rồi thử giao lại, hoặc giao tay.
+
+Trạng thái `pending_call` kéo dài nghĩa là Worker dừng giữa lúc gọi NCC. Hệ thống không tự hỏi lại trạng thái này.
+
+### Khách chuyển khoản nhưng đơn chưa nhận tiền
+
+1. Xem `/admin/payments`. Có khoản tiền ở đó thì hub đã báo, kiểm tra tiếp ở đơn hoặc ví của khách.
+2. Không có thì mở trang giao dịch của hub để gán khoản tiền cho đúng khách. Hub sẽ báo lại sang web này.
+
+Tiền trả đủ một đơn còn chờ thì đơn được giao. Mọi trường hợp khác, kể cả chuyển thiếu, tiền được cộng vào ví khách.
+
+### Ví lệch sổ cái
+
+1. Chạy đối soát ở `/admin/finance` để xem tài khoản nào lệch.
+2. So sổ cái với đơn hàng và khoản tiền của tài khoản đó.
+3. Bù bằng thao tác cộng hoặc trừ ví có ghi lý do. Không sửa thẳng bảng `wallet_ledger`: trigger của database chặn sửa và xóa.
+
+### Khách không đăng nhập được
+
+| Trên trang `/auth` | Nguyên nhân |
+| --- | --- |
+| `error=expired` | Quá 30 phút hoặc mở nhiều tab; đăng nhập lại |
+| `error=banned` | Tài khoản bị khóa ở hub |
+| `error=unavailable` | Hub không trả lời hoặc `HUB_SECRET` không khớp |
+
+Khóa tài khoản hoặc đổi mật khẩu ở hub có hiệu lực ở đây sau tối đa khoảng 5 phút hoạt động của người dùng đó.

@@ -1,0 +1,210 @@
+# API Tiệm Digital
+
+Mọi endpoint nằm dưới `/api`, nhận và trả JSON, trừ chỗ tải file. Mã nguồn ở `workers/routes/`; schema Zod trong từng file là nguồn đúng nhất khi có khác biệt.
+
+## Quy ước
+
+- **Đăng nhập:** cookie `td_shop_session` (HttpOnly, SameSite=Lax, 30 ngày). Không có token API.
+- **Tiền:** số nguyên đồng, tên trường kết thúc bằng `Vnd`.
+- **Thời gian:** mili giây Unix.
+- **Lỗi:** `{ "error": "..." }`, kèm `issues` khi dữ liệu gửi lên không hợp lệ.
+
+| Mã | Ý nghĩa |
+| --- | --- |
+| 400 | Dữ liệu không hợp lệ |
+| 401 | Chưa đăng nhập, hoặc chữ ký của hub sai |
+| 402 | Ví không đủ tiền |
+| 403 | Không phải chủ sở hữu hoặc không phải admin |
+| 404 | Không tìm thấy |
+| 409 | Xung đột trạng thái: đã xử lý, đang được dùng, trùng |
+| 500 | Lỗi chưa xử lý; Worker gửi cảnh báo Telegram |
+| 503 | Hub chưa nhận chuyển khoản được |
+
+## Công khai
+
+| Endpoint | Việc làm |
+| --- | --- |
+| `GET /health` | Kiểm tra Worker đang chạy |
+| `GET /catalog/categories` | Danh mục đang bật |
+| `GET /catalog/products?category=&q=` | Sản phẩm chưa ẩn, kèm biến thể và `inStock`; không trả số tồn kho hay giá vốn |
+| `GET /catalog/products/:slug` | Chi tiết một sản phẩm |
+| `GET /catalog/support` | Link Zalo, Telegram, Messenger hỗ trợ |
+| `GET /catalog/media/:fileName` | Logo danh mục và sản phẩm, cache một năm |
+
+## Đăng nhập và tài khoản
+
+| Endpoint | Quyền | Việc làm |
+| --- | --- | --- |
+| `GET /auth/login`, `GET /auth/register` | Công khai | Chuyển sang trang đăng nhập hoặc đăng ký của hub |
+| `GET /auth/callback/hub` | Công khai | Hub đưa người dùng về đây; đổi mã lấy hồ sơ rồi mở phiên |
+| `POST /auth/sign-out` | Công khai | Xóa phiên, trả `next` để đăng xuất cả ở hub |
+| `GET /me` | Công khai | Người dùng hiện tại và số dư ví; `user: null` khi chưa đăng nhập |
+| `PATCH /account/profile` | Khách | Sửa `name`, `telegramChatId` |
+| `GET /hub/:page` | Công khai | Chuyển tới trang của hub: `account`, `users`, `payments`, `bank` |
+
+Đăng nhập lỗi thì quay về `/auth?error=` với `expired`, `banned` hoặc `unavailable`.
+
+## Khách hàng
+
+Tất cả yêu cầu đăng nhập. Khách chỉ đọc được dữ liệu của mình; admin đọc được của mọi người.
+
+### Đơn hàng
+
+| Endpoint | Việc làm |
+| --- | --- |
+| `POST /orders` | Tạo đơn |
+| `GET /orders` | 100 đơn gần nhất |
+| `GET /orders/:id` | Chi tiết đơn, kèm hàng đã giao đã giải mã và phiếu thanh toán |
+
+Nội dung `POST /orders`:
+
+```json
+{
+  "items": [
+    {
+      "productId": "prod_...",
+      "variantId": "var_...",
+      "quantity": 1,
+      "customerInputValue": "ten@gmail.com"
+    }
+  ],
+  "paymentMethod": "wallet",
+  "idempotencyKey": "ord_...",
+  "customerNote": ""
+}
+```
+
+- Mỗi đơn 1–20 dòng, mỗi dòng 1–50 món.
+- `paymentMethod` là `wallet` hoặc `bank_qr`.
+- `variantId` bỏ trống thì lấy biến thể mặc định, nếu sản phẩm có biến thể.
+- `customerInputValue` bắt buộc khi sản phẩm yêu cầu khách nhập thông tin.
+- `idempotencyKey` dài 8–120 ký tự. Gửi lại cùng khóa thì nhận lại đơn cũ với mã 200 và `replayed: true`; đơn mới trả mã 201.
+
+### Thanh toán và ví
+
+| Endpoint | Việc làm |
+| --- | --- |
+| `GET /payments/intents/:id` | Trạng thái một phiếu chuyển khoản; trang chờ thanh toán hỏi mỗi 3 giây |
+| `GET /wallet` | Số dư và hạn mức nạp |
+| `GET /wallet/ledger?type=&limit=&offset=` | Lịch sử ví, tối đa 200 dòng mỗi lần |
+| `POST /wallet/topup` | Tạo phiếu nạp ví với `amountVnd` |
+
+`type` nhận `topup`, `topup_promo`, `order_debit`, `admin_credit`, `admin_debit`.
+
+### Ticket
+
+| Endpoint | Việc làm |
+| --- | --- |
+| `POST /tickets` | Tạo ticket `warranty_claim` (cần `deliveredItemId`) hoặc `general_support` |
+| `GET /tickets` | 100 ticket gần nhất |
+| `GET /tickets/:id` | Chi tiết, tin nhắn, ảnh |
+| `POST /tickets/:id/messages` | Gửi tin nhắn với `body` |
+| `POST /tickets/:id/attachments` | Tải ảnh PNG, JPEG hoặc WebP, tối đa 5 MB, trường `file` |
+| `GET /tickets/:id/attachments/:attachmentId` | Xem ảnh |
+
+## Hub gọi vào
+
+`POST /hub/events` nhận báo tiền từ hub, không dùng cookie. Yêu cầu phải có:
+
+- `X-Hub-Timestamp`: giây Unix, lệch không quá 5 phút.
+- `X-Hub-Signature`: `sha256=` và HMAC-SHA256 của `<timestamp>.<body>`, khóa là `HUB_SECRET`.
+
+```json
+{
+  "transactionId": "ma-giao-dich",
+  "type": "paid",
+  "ref": "TD-ABCD2345",
+  "userId": "id-nguoi-dung",
+  "amount": 98964,
+  "paidAt": 1767000000000
+}
+```
+
+`type` là `paid` (hub tự khớp) hoặc `assigned` (admin gán tay). `ref` có thể là `null`. Mỗi `transactionId` chỉ tính một lần; hub gửi lại cho tới khi nhận mã 2xx.
+
+## Quản trị
+
+Mọi endpoint dưới `/admin` yêu cầu quyền `admin`.
+
+### Tổng quan, người dùng, tài chính
+
+| Endpoint | Việc làm |
+| --- | --- |
+| `GET /admin/dashboard?period=` | Số liệu theo `day`, `week` (mặc định), `month`, `all`; kèm cảnh báo và biểu đồ 14 ngày |
+| `GET /admin/users?q=&role=&status=` | 200 người dùng mới nhất, kèm số dư và tổng chi |
+| `GET /admin/payments/inbox` | 100 khoản tiền gần nhất hub đã báo |
+| `GET /admin/finance/ledger?type=` | 200 dòng sổ cái gần nhất và tổng hợp |
+| `GET /admin/finance/users` | 100 người dùng mới nhất để chọn khi cộng hoặc trừ ví |
+| `POST /admin/finance/adjust` | Cộng hoặc trừ ví: `userId`, `direction` (`credit`, `debit`), `amountVnd`, `reason`, `idempotencyKey` |
+| `POST /admin/finance/reconcile` | Đối soát ví với sổ cái ngay |
+| `GET /admin/finance/audit-logs?severity=&action=` | 150 dòng nhật ký gần nhất |
+
+### Danh mục, sản phẩm, kho
+
+| Endpoint | Việc làm |
+| --- | --- |
+| `GET`, `POST /admin/categories` | Danh sách, tạo danh mục |
+| `PUT /admin/categories/reorder` | Đổi thứ tự hiển thị với `orderedIds` |
+| `PUT`, `DELETE /admin/categories/:id` | Sửa, xóa; danh mục còn sản phẩm thì không xóa được |
+| `POST /admin/media/upload` | Tải logo PNG, JPEG, WebP hoặc GIF, tối đa 2 MB, trường `file` |
+| `GET`, `POST /admin/products` | Danh sách, tạo sản phẩm kèm `variants` (tối đa 30) và `offers` (tối đa 20) |
+| `PUT /admin/products/:id` | Sửa sản phẩm; gửi `variants` hoặc `offers` thì thay toàn bộ danh sách đó |
+| `PATCH /admin/products/:id/status` | Đổi nhanh sang `active`, `out_of_stock` hoặc `archived` (ẩn) |
+| `DELETE /admin/products/:id` | Xóa; sản phẩm đã có đơn thì chỉ ẩn được |
+| `POST /admin/products/:id/offers` | Thêm hoặc cập nhật một nguồn NCC |
+| `PUT /admin/products/:id/offers` | Thay toàn bộ nguồn NCC |
+| `DELETE /admin/products/:id/offers/:offerId` | Gỡ một nguồn NCC |
+| `POST /admin/products/:id/sync-offers` | Hỏi NCC giá và tồn kho ngay |
+| `POST /admin/products/:id/approve-price` | Duyệt giá vốn đang chờ và mở bán lại |
+| `POST /admin/products/categories`, `PUT /admin/products/categories/:id` | Bản cũ của API danh mục; dùng `/admin/categories` thay thế |
+| `GET /admin/stock` | Số lượng còn, đã bán, lỗi theo sản phẩm |
+| `POST /admin/stock/import` | Nhập kho: `productId`, `costVnd`, `linesText` (mỗi dòng một món, tối đa 500 dòng) |
+| `GET /admin/stock/items?productId=&status=&q=&page=&pageSize=` | Từng món trong kho, đã giải mã; tối đa 100 món mỗi trang. Tìm theo `q` chỉ quét 1.000 món mới nhất, vượt quá thì trả `searchTruncated: true` |
+| `PATCH /admin/stock/items/:id` | Sửa `payload`, `costVnd` hoặc `status` (`available`, `defective`); món đã bán hoặc đang giữ chỗ trả 409 |
+| `POST /admin/stock/items/bulk` | `action` là `delete`, `mark_available` hoặc `mark_defective` cho tối đa 100 `ids`; bỏ qua món đã bán hoặc đang giữ chỗ |
+
+### Đơn hàng và ticket
+
+| Endpoint | Việc làm |
+| --- | --- |
+| `GET /admin/orders?status=` | 100 đơn gần nhất kèm lãi |
+| `GET /admin/orders/:id` | Chi tiết đơn, các lần mua NCC và hàng đã giao |
+| `POST /admin/orders/:id/retry-fulfillment` | Thử giao lại phần còn thiếu; đọc [cảnh báo](van-hanh.md#đơn-đã-trả-tiền-nhưng-chưa-giao) trước khi dùng |
+| `POST /admin/orders/:id/manual-deliver` | Giao tay: `orderItemId`, `payloads` (tối đa 50), `unitCostVnd` |
+| `GET /admin/tickets?status=&category=` | 150 ticket, ticket mở và gấp xếp trước |
+| `GET /admin/tickets/:id` | Chi tiết ticket |
+| `POST /admin/tickets/:id/resolve` | Đóng ticket một lần duy nhất, bắt buộc `resolutionNote` |
+| `PATCH /admin/tickets/:id/supplier-claim` | Ghi trạng thái và số tiền NCC bồi hoàn |
+
+`action` khi đóng ticket:
+
+| Giá trị | Cần thêm | Kết quả |
+| --- | --- | --- |
+| `replace_from_stock` | | Đổi bằng hàng trong kho riêng, giữ hạn bảo hành cũ |
+| `replace_manual` | `replacementPayloads` | Đổi bằng nội dung admin nhập, giữ hạn bảo hành cũ |
+| `manual_fulfill` | `replacementPayloads` | Giao phần còn thiếu của đơn |
+| `manual_wallet_credit` | `creditVnd` | Cộng tiền vào ví khách |
+| `reject` | | Từ chối |
+| `note_only` | | Chỉ ghi chú rồi đóng |
+
+### Nhà cung cấp
+
+| Endpoint | Việc làm |
+| --- | --- |
+| `GET /admin/suppliers` | Danh sách, tỷ lệ lỗi, chi phí bảo hành; không trả API key |
+| `POST /admin/suppliers` | Thêm NCC |
+| `POST /admin/suppliers/bulk` | Thêm hoặc cập nhật tối đa 100 NCC theo `code` |
+| `PUT`, `DELETE /admin/suppliers/:id` | Sửa, xóa; NCC đang gắn sản phẩm hoặc đã có lịch sử mua thì không xóa được |
+| `POST /admin/suppliers/:id/sync` | Hỏi số dư tại một NCC |
+| `POST /admin/suppliers/sync-now` | Đồng bộ số dư mọi NCC và giá mọi sản phẩm |
+| `GET /admin/suppliers/catalog?supplierId=` | Gộp hàng của mọi NCC đang bật, hoặc của một NCC |
+| `GET /admin/suppliers/:id/catalog` | Hàng của một NCC |
+| `GET /admin/suppliers/purchases?status=&supplierId=` | 150 lần mua gần nhất |
+
+### Cài đặt
+
+| Endpoint | Việc làm |
+| --- | --- |
+| `GET`, `PUT /admin/settings` | Đọc, lưu cài đặt; token bot Telegram không bao giờ được trả về |
+| `POST /admin/settings/telegram/detect-chat` | Tìm Chat ID từ các tin nhắn gần đây gửi cho bot |
+| `POST /admin/settings/telegram/test` | Gửi tin thử |

@@ -1,6 +1,9 @@
 # Tiệm Digital — Project Rules
 
 - **Phạm vi dự án:** Đây là dự án cá nhân (`TiemDigital`). KHÔNG tạo task trên Azure DevOps (ADO) và KHÔNG ghi vào `Log Tasks Daily.md`.
+- **Tài liệu:** Bắt đầu từ `README.md`. Thiết kế ở `docs/specs/2026-12-26-tiem-digital-v2-design.md`, endpoint ở `docs/api.md`, deploy và sự cố ở `docs/van-hanh.md`. Đổi endpoint, bảng, secret, lịch cron hoặc luồng nghiệp vụ thì sửa tài liệu tương ứng trong cùng commit.
+- **Database:** Sửa `workers/db/schema.sql` thì tạo kèm file trong `workers/db/migrations/`. `npm run deploy` không tự chạy các file này; phải sao lưu rồi chạy trước khi deploy, theo `docs/van-hanh.md`.
+- **Repo công khai:** Không ghi secret, dữ liệu khách hoặc chi tiết lỗ hổng chưa vá vào code, tài liệu hay commit.
 
 ## Tự động Push code lên Git sau khi code xong
 

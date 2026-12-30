@@ -2,6 +2,28 @@
 
 26/12/2026 · Khanhdq
 
+> **Kế hoạch ban đầu, giữ lại để tra cứu.** Dự án đã chọn viết mới thay vì khôi phục code cũ. Hệ thống đang chạy được mô tả ở [Thiết kế hệ thống](specs/2026-12-26-tiem-digital-v2-design.md); khi hai bên khác nhau thì theo tài liệu đó. Các ô chưa đánh dấu bên dưới là của kế hoạch cũ, không phản ánh tiến độ.
+
+## Thực tế so với kế hoạch (30/12/2026)
+
+| Kế hoạch | Thực tế |
+| --- | --- |
+| Khôi phục code từ `5a4b218` | Viết mới toàn bộ, database cũng làm lại |
+| Better Auth, đăng nhập ngay tại web | Đăng nhập qua hub chung ở `/id` |
+| Web tự đọc Gmail, SePay dự phòng | Hub đọc Gmail rồi báo tiền sang; không dùng SePay |
+| Tự hoàn tiền vào ví khi hết nguồn | Không tự hoàn; tạo ticket cho admin xử lý |
+| R2 lưu ảnh, Queues giao hàng | KV lưu ảnh, cron mỗi phút giao hàng |
+
+| Giai đoạn | Tình trạng |
+| --- | --- |
+| 0. Sao lưu và khôi phục | Bỏ, vì viết mới. Repo GitHub vẫn đang công khai |
+| 1. Dọn nền | Xong phần code; staging chưa dựng |
+| 2. Nhận tiền | Xong, qua hub |
+| 3. Tự mua NCC | Xong phần code; chưa mua thử thật từng NCC |
+| 4. Giá bán và tự đăng bán | Xong |
+| 5. Bảo hành | Xong; hoàn tiền do admin nhập số, không tính sẵn theo ngày |
+| 6. Chạy thử và mở bán | Đã có trang điều khoản, bảo mật, bảo hành; phần chạy thử và [việc pháp lý](#việc-pháp-lý-cần-làm-rõ) còn mở |
+
 ## Tóm tắt
 
 Khôi phục bản code trước ngày 02/11/2026 rồi nâng cấp, không viết lại từ đầu. Bản đó đã có tài khoản, ví, sổ cái, tự mua nhà cung cấp (NCC) và trang quản trị; 129/129 test đạt và build được khi chạy lại ngày 26/12/2026.

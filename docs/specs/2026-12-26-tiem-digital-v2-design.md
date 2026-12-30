@@ -1,40 +1,203 @@
-# Tiệm Digital v2 — Thiết kế hệ thống (Greenfield Rewrite)
+# Tiệm Digital v2: Thiết kế hệ thống
 
-Ngày chốt: 26/12/2026
+Chốt lần đầu 26/12/2026, cập nhật theo code ngày 30/12/2026.
 
-## 1. Quyết định kiến trúc đã chốt
+Tài liệu này mô tả hệ thống đang chạy và lý do đằng sau. Danh sách endpoint ở [API](../api.md); cài đặt, deploy và sự cố ở [Vận hành](../van-hanh.md).
 
-1. **Viết mới hoàn toàn (greenfield)**: Không khôi phục commit `5a4b218`. Toàn bộ mã nguồn mới nằm trên nhánh `feat/v2-platform`, không sửa và không commit `.env`.
-2. **Stack hạ tầng Cloudflare**: React 19 + Vite 8 + Tailwind CSS v4 + Hono v5 (Cloudflare Workers Static Assets) + Cloudflare D1 + Cloudflare KV (lưu ảnh ticket/bảo hành riêng tư vì tài khoản chưa bật R2) + Queues (tùy chọn) + Zod v4 + Vitest.
-3. **Schema D1 mới sạch hoàn toàn**: Thiết kế từ đầu tại `workers/db/schema.sql`, không gánh bảng cũ.
-4. **Tài khoản và tiền chuyển khoản do trung tâm chung quản lý** (`https://tiemdigital.pages.dev/id`, mã nguồn ở `apps/hub` của repo TiemDigitalFlow): trung tâm giữ mật khẩu, tài khoản ngân hàng, hộp thư báo số dư và cấp số tiền lẻ duy nhất cho cả hai web. Web này đăng nhập qua trung tâm, xin số tiền cho từng phiếu và nhận tin báo tiền có chữ ký tại `POST /api/hub/events`; mỗi giao dịch chỉ tính một lần theo `external_message_id`. Tiền trễ hạn hoặc không rõ của ai do admin xử lý ở trung tâm.
-5. **Chính sách Ticket-First (KHÔNG tự động hoàn tiền)**: Không có bất kỳ luồng tự động nào tự cộng tiền/hoàn tiền vào ví (hết hàng tất cả NCC, kết quả NCC không rõ, yêu cầu bảo hành). Mọi ngoại lệ đều tự động tạo `ticket` để admin kiểm tra và xử lý. Admin vẫn có thao tác điều chỉnh/cộng ví thủ công có kiểm soát (idempotent + lý do bắt buộc + `audit_logs`).
-6. **Cổng cắm mở rộng cho Mốc 3**:
-   - `SupplierAdapter` registry (`workers/suppliers/registry.ts`): sẵn sàng ghép 21 adapter từ `docs/vendor-ref/` ở Mốc 3.
+## Quyết định đã chốt
 
-## 2. Ranh giới các mô-đun backend (`workers/`)
+1. **Viết mới hoàn toàn.** Không khôi phục bản cũ ở commit `5a4b218`. Cấu trúc database cũng làm lại từ đầu.
+2. **Tài khoản và tiền chuyển khoản do trung tâm chung quản lý.** Hub ở `https://tiemdigital.pages.dev/id` giữ mật khẩu, quyền, tài khoản ngân hàng và hộp thư báo số dư cho cả Tiệm Digital và TiemDigitalFlow. Web này không lưu mật khẩu và không đọc mail.
+3. **Không tự hoàn tiền.** Hết nguồn hàng, kết quả mua không rõ hay yêu cầu bảo hành đều thành ticket để admin quyết định. Admin cộng ví tay, bắt buộc có lý do và để lại nhật ký.
+4. **Tiền luôn là số nguyên đồng.** Mọi thay đổi số dư đều có một dòng trong sổ cái không sửa, không xóa được.
+5. **Ảnh lưu ở Cloudflare KV**, vì tài khoản chưa bật R2.
 
-- `workers/db/schema.sql` & `workers/db/seed.sql`: Schema D1 duy nhất và dữ liệu mẫu.
-- `workers/lib/`: Helper thuần túy (`crypto.ts` AES-256-GCM, `pricing.ts`, `warranty.ts`, `auth.ts`, `hub.ts` gọi trung tâm, `ids.ts`, `settings.ts`).
-- `workers/suppliers/registry.ts`: Interface `SupplierAdapter` (kèm `capabilityGroup` và `purchaseKey` bắt buộc) và registry.
-- `workers/services/`:
-  - `audit.ts`, `notifications.ts`
-  - `wallet.ts`: Sổ cái bất biến (`BEFORE UPDATE`/`BEFORE DELETE` triggers), trừ tiền nguyên tử không âm, cộng tiền idempotent, đối soát hằng ngày.
-  - `payments.ts`: Xin số tiền ở trung tâm để tạo `payment_intents`, ghi tin báo tiền vào `bank_inbox` rồi trả đơn hoặc cộng ví.
-  - `suppliers.ts`: Điều phối đa NCC theo `priority ASC`, lưu `purchase_key` trước khi gọi HTTP, backoff `1m, 2m, 5m, 10m, 30m` tới `24h`, giao thiếu mua bù, hết nguồn tạo ticket.
-  - `orders.ts`: Tạo đơn idempotent, thanh toán ví hoặc QR Nam A Bank, xuất kho mã hóa / giao tay / đa NCC, projection DTO khách không lộ giá vốn hay NCC.
-  - `tickets.ts`: Ticket hỗ trợ / bảo hành / sự cố giao hàng / sự cố thanh toán, upload/đọc ảnh Cloudflare KV riêng tư có kiểm tra quyền sở hữu, xử lý đồng thời nguyên tử (1 lần duy nhất), thống kê tỷ lệ lỗi & chi phí bảo hành theo NCC.
-- `workers/routes/` & `workers/routes/admin/`: Các route Hono v5 tách module rõ ràng.
-- `workers/cron.ts`: Tách 2 lịch cron (`* * * * *`, `*/15 * * * *`; lượt 02:00 UTC làm thêm việc hằng ngày).
-- `workers/index.ts`: Entrypoint Worker (`fetch`, `scheduled`, `queue`).
+## Tổng quan
 
-## 3. Ranh giới giao diện (`src/`)
+```mermaid
+flowchart LR
+    B["Trình duyệt"] --> P["Cloudflare Pages<br/>giao diện React"]
+    P -->|"/api/*"| W["Worker API<br/>Hono"]
+    P -->|"/id/*"| H["Hub chung<br/>tài khoản, thanh toán"]
+    W -->|"xin số tiền, đọc hồ sơ"| H
+    H -->|"báo tiền có chữ ký"| W
+    W --> D["D1"]
+    W --> K["KV<br/>ảnh ticket, logo"]
+    W --> S["Nhà cung cấp"]
+    W --> T["Telegram<br/>cảnh báo admin"]
+    C["Cron<br/>1 phút, 15 phút"] --> W
+```
 
-- **Storefront khách hàng**: Danh mục, tìm kiếm, chi tiết sản phẩm (có ô nhập thông tin riêng khi cần nâng cấp chính chủ), phiếu thanh toán QR Nam A Bank đếm ngược 15 phút, ví & sổ cái, đơn hàng với thẻ tài khoản/key giải mã theo từng đơn vị + đếm ngược bảo hành + nút Báo lỗi đính kèm ảnh, ticket, trang pháp lý (4 mục công khai).
-- **Admin Workbench** (`src/pages/admin/`): Tách 8 màn hình độc lập (Dashboard, Sản phẩm & NCC gắn kèm, Kho hàng, Đơn hàng, Ticket & Bảo hành, Thanh toán, Nhà cung cấp & Thống kê lỗi, Tài chính & Đối soát).
+Pages chuyển `/api/*` và `/id/*` bằng service binding, nên trình duyệt chỉ thấy một tên miền và cookie không phải đi qua tên miền khác.
 
-## 4. Lộ trình tiếp theo
+## Đăng nhập
 
-- **Mốc 1 (hiện tại)**: Toàn bộ nền tảng v2, API, frontend, bộ kiểm thử tự động cho 10 tình huống mất tiền/bảo mật cốt lõi.
-- **Mốc 2**: Đăng nhập và nhận tiền qua trung tâm chung.
-- **Mốc 3**: Người dùng chép 21 adapter NCC vào `docs/vendor-ref/` để đăng ký vào `workers/suppliers/registry.ts` và thử nghiệm từng NCC.
+1. Khách bấm đăng nhập, Worker tạo `state` và mã PKCE rồi chuyển sang hub.
+2. Đăng nhập xong, hub đưa về `/api/auth/callback/hub` kèm mã dùng một lần.
+3. Worker đổi mã lấy hồ sơ, lưu vào bảng `user` rồi mở phiên 30 ngày. D1 chỉ giữ bản băm của mã phiên.
+4. Khi khách còn dùng web, cứ 5 phút Worker đọc lại hồ sơ một lần. Tài khoản bị khóa hoặc đổi mật khẩu ở hub thì phiên ở đây cũng mất hiệu lực.
+
+Quyền `admin` lấy từ hub, không sửa được ở web này.
+
+## Đặt hàng và thanh toán
+
+Mỗi đơn có `idempotencyKey` do trình duyệt tạo. Gửi lại cùng khóa thì nhận lại đơn cũ.
+
+| Cách trả | Diễn biến |
+| --- | --- |
+| Ví | Trừ tiền rồi giao ngay trong cùng yêu cầu. Ví không đủ thì từ chối, số dư không bao giờ âm |
+| Chuyển khoản | Xin hub một số tiền riêng, hiện mã QR trong 15 phút. Hub báo tiền về thì đơn chuyển sang chuẩn bị, cron giao trong khoảng một phút sau đó |
+
+Hub bớt vài đồng lẻ (dưới 500đ) để mỗi phiếu có số tiền khác nhau. Khi nạp ví, phần bớt được bù lại bằng dòng `topup_promo`.
+
+Khi hub báo có tiền:
+
+| Tình huống | Kết quả |
+| --- | --- |
+| Đủ tiền cho đơn đang chờ, kể cả phiếu đã quá hạn | Đơn được trả; phần dư vào ví |
+| Phiếu nạp ví | Cộng vào ví |
+| Thiếu tiền, đơn không còn chờ, hoặc không rõ phiếu | Cộng toàn bộ vào ví khách |
+| Trùng mã giao dịch | Bỏ qua |
+
+Hub giữ các khoản không biết của ai để admin gán tay; gán xong hub mới báo sang đây.
+
+Trạng thái đơn: `pending_payment` → `preparing` → `partial` → `delivered`.
+
+## Giao hàng
+
+Mỗi sản phẩm chọn một cách giao:
+
+| `fulfillment_mode` | Cách giao |
+| --- | --- |
+| `stock` | Lấy từ kho riêng |
+| `supplier` | Mua từ NCC |
+| `stock_then_supplier` | Kho riêng trước, thiếu thì mua NCC |
+| `manual` | Tạo ticket cho admin giao tay |
+
+Hàng giao cho khách được mã hóa, mỗi món một dòng trong `delivered_items`, kèm giá vốn và hạn bảo hành riêng. Phần còn thiếu thành ticket `fulfillment_issue`.
+
+### Mua từ nhà cung cấp
+
+1. Lấy các nguồn (`product_offers`) đang bật, theo `priority` tăng dần.
+2. Ghi `purchase_key` vào `supplier_purchases` **trước** khi gọi NCC, để không mất dấu lần mua nếu Worker dừng giữa chừng.
+3. Xử lý kết quả:
+
+| Kết quả | Xử lý |
+| --- | --- |
+| Có hàng | Mã hóa, giao cho khách |
+| Giao thiếu | Giao phần đã có, mua bù ở nguồn sau |
+| NCC từ chối | Thử nguồn kế tiếp |
+| Đang xử lý | Hỏi lại sau 1, 2, 5, 10 rồi 30 phút một lần, quá 24 giờ thì tạo ticket |
+| Không rõ kết quả | Tra lại ở NCC nếu có API; vẫn không rõ thì dừng, tạo ticket, không mua nguồn khác |
+| Hết nguồn | Tạo ticket, báo Telegram |
+
+### Adapter
+
+21 adapter được khai báo trong `workers/suppliers/adapters/builtin.ts` và dựng bằng `factory.ts`. `registry.ts` giữ giao diện chung. Nhiều NCC có thể dùng chung một adapter; dữ liệu mẫu có 23 NCC.
+
+| Nhóm | Gửi được mã chống trùng | Tra lại được đơn |
+| --- | --- | --- |
+| `key_and_lookup` | Có | Có |
+| `key_no_lookup` | Có | Không |
+| `no_key_with_lookup` | Không | Có |
+| `no_key_no_lookup` | Không | Không |
+
+Thêm NCC dùng API kiểu đã có thì chỉ cần thêm trong trang quản trị. API kiểu mới thì thêm một mục vào `builtin.ts` và test ở `tests/supplier-adapters.test.ts`.
+
+## Giá bán và tồn kho
+
+- **Giá cố định** (`fixed`): admin đặt giá bán.
+- **Tự tính theo lãi** (`auto_margin`): giá vốn cộng % lãi, làm tròn lên 1.000đ, tối đa 100.000.000đ. % lãi lấy theo thứ tự sản phẩm, danh mục, rồi mặc định 15%.
+- **Biến thể:** mỗi sản phẩm có tối đa 30 lựa chọn với giá, giá vốn và bảo hành riêng. Giá biến thể do admin nhập, không tự tính lại khi giá NCC đổi. Nguồn NCC gắn ở cấp sản phẩm, chưa gắn riêng từng biến thể.
+
+Cứ 15 phút hệ thống hỏi lại giá và tồn kho NCC:
+
+| Tình huống | Trạng thái bán |
+| --- | --- |
+| Giá vốn đổi quá 30% | `paused_price_anomaly`, chờ admin duyệt |
+| Giá vốn cao hơn giá bán cố định | `paused_loss_risk`, chờ admin duyệt |
+| Mọi nguồn đều hết | `out_of_stock` |
+| Có hàng lại | `active` |
+| Admin ẩn sản phẩm | `archived` |
+
+Trong kho riêng, admin tìm, sửa, đánh dấu lỗi hoặc xóa được từng món. Món đã bán hoặc đang giữ chỗ bị khóa để kho luôn khớp với đơn hàng.
+
+## Ticket và bảo hành
+
+Bốn loại ticket: `fulfillment_issue`, `warranty_claim`, `payment_issue`, `general_support`. Trạng thái: `open`, `in_progress`, `resolved`, `rejected`.
+
+- Điều kiện bảo hành chép vào đơn lúc mua, sửa sản phẩm sau đó không ảnh hưởng đơn cũ.
+- Hạn bảo hành tính từ lúc giao, theo ngày, theo tháng hoặc trọn đời.
+- Món đổi giữ nguyên hạn của món cũ.
+- Mỗi ticket chỉ đóng được một lần, nên hai admin bấm cùng lúc không cộng tiền hai lần.
+- Admin ghi lại số tiền NCC bồi hoàn. Trang NCC thống kê tỷ lệ lỗi và chi phí bảo hành.
+
+## Dữ liệu
+
+Cấu trúc đầy đủ ở `workers/db/schema.sql`, gồm 21 bảng:
+
+| Nhóm | Bảng |
+| --- | --- |
+| Tài khoản | `user`, `session` |
+| Ví | `wallets`, `wallet_ledger` |
+| Danh mục hàng | `categories`, `products`, `product_variants`, `product_offers`, `stock_items`, `suppliers` |
+| Đơn hàng | `orders`, `order_items`, `delivered_items`, `supplier_purchases` |
+| Thanh toán | `payment_intents`, `bank_inbox` |
+| Hỗ trợ | `tickets`, `ticket_messages`, `ticket_attachments` |
+| Hệ thống | `system_settings`, `audit_logs` |
+
+Bốn loại dữ liệu mã hóa AES-256-GCM bằng khóa sinh từ `DELIVERY_KEY`: nội dung kho, hàng đã giao, API key NCC, token bot Telegram.
+
+## Mã nguồn backend
+
+| Nơi | Nội dung |
+| --- | --- |
+| `workers/index.ts` | Điểm vào: API, cron, bắt lỗi chung |
+| `workers/cron.ts` | Phân việc cho hai lịch chạy |
+| `workers/routes/` | Kiểm tra dữ liệu vào, phân quyền, định dạng trả về |
+| `workers/services/orders.ts` | Tạo đơn, xuất kho, giao hàng, dữ liệu đơn cho khách |
+| `workers/services/payments.ts` | Phiếu thanh toán, khớp tiền |
+| `workers/services/wallet.ts` | Cộng trừ ví, sổ cái, đối soát |
+| `workers/services/suppliers.ts` | Mua NCC, hỏi lại đơn chờ, đồng bộ giá và tồn kho |
+| `workers/services/tickets.ts` | Ticket, ảnh, xử lý bảo hành, thống kê |
+| `workers/services/users.ts` | Lưu hồ sơ từ hub, phiên đăng nhập |
+| `workers/services/notifications.ts` | Gửi Telegram |
+| `workers/services/audit.ts` | Ghi nhật ký hệ thống |
+| `workers/lib/` | Hàm dùng chung: hub, đăng nhập, mã hóa, giá, bảo hành, cài đặt, mã định danh |
+
+`index.ts` có sẵn hàm `queue()` nhưng chưa cấu hình Cloudflare Queues; việc giao hàng nền đang do cron mỗi phút đảm nhiệm.
+
+## Giao diện
+
+**Khách hàng:** trang chủ và tìm kiếm, chi tiết sản phẩm, chờ thanh toán, ví, đơn hàng, ticket, tài khoản, trang pháp lý. Có giao diện sáng và tối, mặc định tối, cùng nút hỗ trợ nổi.
+
+**Quản trị** (`/admin`), 13 màn hình:
+
+| Nhóm | Màn hình |
+| --- | --- |
+| Chung | Tổng quan |
+| Kinh doanh | Đơn hàng, Sản phẩm, Danh mục, Kho hàng |
+| Nhà cung cấp | Nhà cung cấp, Nhật ký mua NCC |
+| Tài chính & Khách | Người dùng, Thanh toán, Sổ cái & Ví |
+| Hỗ trợ & Hệ thống | Ticket & Bảo hành, Nhật ký hệ thống, Cài đặt |
+
+## Kiểm thử
+
+Test ở `tests/` chạy thẳng code Worker với D1 dựng bằng `node:sqlite`, KV và hub giả lập trong `tests/helpers/`. NCC được giả lập bằng cách thay hàm gọi mạng.
+
+D1 giả lập trả kết quả ngay, không có độ trễ mạng. Test cho các thao tác chạy cùng lúc cần tự thêm độ trễ thì mới thấy lỗi tranh chấp như trên D1 thật.
+
+## Tình trạng
+
+| Mốc | Tình trạng |
+| --- | --- |
+| 1. Nền tảng v2, API, giao diện, test | Xong |
+| 2. Đăng nhập và nhận tiền qua hub | Xong |
+| 3. 21 adapter NCC, nhiều nguồn cho một sản phẩm | Code xong; còn phải mua thử thật từng NCC |
+
+Chưa có:
+
+- Môi trường staging thật; cấu hình mới là khung.
+- Tự hủy đơn chuyển khoản quá hạn: phiếu hết hạn nhưng đơn vẫn ở `pending_payment`.
+- Phân trang cho đơn hàng, ticket, người dùng và sổ cái ở trang quản trị; mỗi trang chỉ hiện 100–200 dòng mới nhất.
+- Thông báo Telegram cho khách; hệ thống mới lưu Chat ID.
