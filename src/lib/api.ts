@@ -53,3 +53,28 @@ export function generateIdempotencyKey(prefix = 'req'): string {
   const random = crypto.randomUUID().replace(/-/g, '');
   return `${prefix}_${random}`;
 }
+
+export interface RequestKey {
+  keyFor: (payload: unknown) => string;
+  reset: () => void;
+}
+
+/**
+ * Khóa chống trùng cho một biểu mẫu: gửi lại cùng nội dung thì giữ nguyên khóa để máy chủ nhận ra,
+ * nội dung khác thì đổi khóa. Gọi `reset` sau khi thành công để lần sau là một yêu cầu mới.
+ */
+export function createRequestKey(prefix: string): RequestKey {
+  let last: { content: string; key: string } | null = null;
+  return {
+    keyFor(payload) {
+      const content = JSON.stringify(payload);
+      if (last?.content !== content) {
+        last = { content, key: generateIdempotencyKey(prefix) };
+      }
+      return last.key;
+    },
+    reset() {
+      last = null;
+    },
+  };
+}

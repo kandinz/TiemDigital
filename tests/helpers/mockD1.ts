@@ -127,3 +127,42 @@ export function createMockD1(): { d1: D1Database; rawDb: DatabaseSync } {
 
   return { d1, rawDb };
 }
+
+/**
+ * D1 thật trả lời qua mạng, nên yêu cầu khác có thể chen vào giữa hai câu lệnh.
+ * Bọc D1 giả lập bằng hàm này khi kiểm tra các thao tác chạy cùng lúc.
+ */
+export function withLatency(db: D1Database, delayMs = 2): D1Database {
+  const originals = new WeakMap<object, D1PreparedStatement>();
+  const pause = () => new Promise((resolve) => setTimeout(resolve, delayMs));
+  const wrap = (stmt: D1PreparedStatement): D1PreparedStatement => {
+    const wrapped = {
+      bind: (...values: unknown[]) => wrap(stmt.bind(...values)),
+      first: async () => {
+        const row = await stmt.first();
+        await pause();
+        return row;
+      },
+      all: async () => {
+        const result = await stmt.all();
+        await pause();
+        return result;
+      },
+      run: async () => {
+        const result = await stmt.run();
+        await pause();
+        return result;
+      },
+    } as unknown as D1PreparedStatement;
+    originals.set(wrapped, stmt);
+    return wrapped;
+  };
+  return {
+    prepare: (sql: string) => wrap(db.prepare(sql)),
+    batch: async (statements: D1PreparedStatement[]) => {
+      const results = await db.batch(statements.map((stmt) => originals.get(stmt)!));
+      await pause();
+      return results;
+    },
+  } as unknown as D1Database;
+}

@@ -97,6 +97,34 @@ export async function listWalletLedger(
 }
 
 /**
+ * Chạy các câu lệnh đổi số dư và ghi sổ cái trong một giao dịch rồi trả về dòng sổ cái của `idempotencyKey`.
+ * Khóa đã được dùng thì cả giao dịch bị hủy và trả về dòng cũ; không ghi dòng nào (ví thiếu tiền) thì trả về null.
+ */
+async function postLedgerEntry(
+  db: D1Database,
+  statements: D1PreparedStatement[],
+  idempotencyKey: string,
+): Promise<{ entry: WalletLedgerRow; replayed: boolean } | null> {
+  let failure: unknown = null;
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    failure = error;
+  }
+  const entry = await db
+    .prepare('SELECT * FROM wallet_ledger WHERE idempotency_key = ?1')
+    .bind(idempotencyKey)
+    .first<WalletLedgerRow>();
+  if (entry) {
+    return { entry, replayed: failure !== null };
+  }
+  if (failure !== null) {
+    throw failure;
+  }
+  return null;
+}
+
+/**
  * Trừ tiền ví nguyên tử, đảm bảo không âm và chống trừ trùng theo idempotencyKey.
  */
 export async function debitWalletAtomic(
@@ -132,72 +160,48 @@ export async function debitWalletAtomic(
   }
 
   const nowMs = params.nowMs ?? Date.now();
-  await ensureWallet(db, userId, nowMs);
-
-  const updated = await db
-    .prepare(
-      `UPDATE wallets
-       SET balance_vnd = balance_vnd - ?1, updated_at = ?2
-       WHERE user_id = ?3
-         AND balance_vnd >= ?1
-         AND NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE idempotency_key = ?4)
-       RETURNING balance_vnd`,
-    )
-    .bind(amountVnd, nowMs, userId, idempotencyKey)
-    .first<{ balance_vnd: number }>();
-
-  if (!updated) {
-    const replay = await db
-      .prepare('SELECT * FROM wallet_ledger WHERE idempotency_key = ?1')
-      .bind(idempotencyKey)
-      .first<WalletLedgerRow>();
-    if (replay) {
-      return {
-        ok: true,
-        ledgerEntry: replay,
-        balanceAfterVnd: replay.balance_after_vnd,
-        replayed: true,
-      };
-    }
-    const balance = await getWalletBalance(db, userId);
-    return { ok: false, reason: 'insufficient_balance', balanceAfterVnd: balance };
-  }
-
   const ledgerId = createId('led');
-  const entryType = params.entryType ?? 'order_debit';
-  const signedAmount = -amountVnd;
-  await db
-    .prepare(
-      `INSERT INTO wallet_ledger (
-        id, user_id, entry_type, amount_vnd, balance_after_vnd,
-        reference_type, reference_id, idempotency_key, note, created_by, created_at
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
-    )
-    .bind(
-      ledgerId,
-      userId,
-      entryType,
-      signedAmount,
-      updated.balance_vnd,
-      params.referenceType,
-      params.referenceId,
-      idempotencyKey,
-      params.note ?? '',
-      params.createdBy ?? null,
-      nowMs,
-    )
-    .run();
-
-  const ledgerEntry = await db
-    .prepare('SELECT * FROM wallet_ledger WHERE id = ?1')
-    .bind(ledgerId)
-    .first<WalletLedgerRow>();
-
+  const posted = await postLedgerEntry(
+    db,
+    [
+      // Ví thiếu tiền thì không có dòng sổ cái nào được ghi, nên câu trừ tiền bên dưới cũng không chạy.
+      db
+        .prepare(
+          `INSERT INTO wallet_ledger (
+            id, user_id, entry_type, amount_vnd, balance_after_vnd,
+            reference_type, reference_id, idempotency_key, note, created_by, created_at
+          ) SELECT ?1, user_id, ?2, -?3, balance_vnd - ?3, ?4, ?5, ?6, ?7, ?8, ?9
+            FROM wallets WHERE user_id = ?10 AND balance_vnd >= ?3`,
+        )
+        .bind(
+          ledgerId,
+          params.entryType ?? 'order_debit',
+          amountVnd,
+          params.referenceType,
+          params.referenceId,
+          idempotencyKey,
+          params.note ?? '',
+          params.createdBy ?? null,
+          nowMs,
+          userId,
+        ),
+      db
+        .prepare(
+          `UPDATE wallets SET balance_vnd = balance_vnd - ?1, updated_at = ?2
+           WHERE user_id = ?3 AND EXISTS (SELECT 1 FROM wallet_ledger WHERE id = ?4)`,
+        )
+        .bind(amountVnd, nowMs, userId, ledgerId),
+    ],
+    idempotencyKey,
+  );
+  if (!posted) {
+    return { ok: false, reason: 'insufficient_balance', balanceAfterVnd: await getWalletBalance(db, userId) };
+  }
   return {
     ok: true,
-    ledgerEntry: ledgerEntry!,
-    balanceAfterVnd: updated.balance_vnd,
-    replayed: false,
+    ledgerEntry: posted.entry,
+    balanceAfterVnd: posted.entry.balance_after_vnd,
+    replayed: posted.replayed,
   };
 }
 
@@ -207,11 +211,12 @@ export function walletCreditStatements(
   params: {
     userId: string;
     amountVnd: number;
-    entryType: 'topup' | 'topup_promo';
+    entryType: 'topup' | 'topup_promo' | 'admin_credit';
     referenceType: string;
     referenceId: string;
     idempotencyKey: string;
     note: string;
+    createdBy?: string | null;
     nowMs: number;
   },
 ): D1PreparedStatement[] {
@@ -227,8 +232,8 @@ export function walletCreditStatements(
       .prepare(
         `INSERT INTO wallet_ledger (
           id, user_id, entry_type, amount_vnd, balance_after_vnd,
-          reference_type, reference_id, idempotency_key, note, created_at
-        ) SELECT ?1, user_id, ?2, ?3, balance_vnd, ?4, ?5, ?6, ?7, ?8 FROM wallets WHERE user_id = ?9`,
+          reference_type, reference_id, idempotency_key, note, created_by, created_at
+        ) SELECT ?1, user_id, ?2, ?3, balance_vnd, ?4, ?5, ?6, ?7, ?8, ?9 FROM wallets WHERE user_id = ?10`,
       )
       .bind(
         createId('led'),
@@ -238,6 +243,7 @@ export function walletCreditStatements(
         params.referenceId,
         params.idempotencyKey,
         params.note,
+        params.createdBy ?? null,
         nowMs,
         userId,
       ),
@@ -274,64 +280,23 @@ export async function creditWalletAtomic(
     return { ok: true, ledgerEntry: existing, balanceAfterVnd: existing.balance_after_vnd, replayed: true };
   }
 
-  const nowMs = params.nowMs ?? Date.now();
-  await ensureWallet(db, params.userId, nowMs);
-
-  const updated = await db
-    .prepare(
-      `UPDATE wallets
-       SET balance_vnd = balance_vnd + ?1, updated_at = ?2
-       WHERE user_id = ?3
-         AND NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE idempotency_key = ?4)
-       RETURNING balance_vnd`,
-    )
-    .bind(params.amountVnd, nowMs, params.userId, params.idempotencyKey)
-    .first<{ balance_vnd: number }>();
-
-  if (!updated) {
-    const replay = await db
-      .prepare('SELECT * FROM wallet_ledger WHERE idempotency_key = ?1')
-      .bind(params.idempotencyKey)
-      .first<WalletLedgerRow>();
-    if (!replay) {
-      throw new Error(`Failed to credit wallet for userId=${params.userId} key=${params.idempotencyKey}`);
-    }
-    return { ok: true, ledgerEntry: replay, balanceAfterVnd: replay.balance_after_vnd, replayed: true };
+  const posted = await postLedgerEntry(
+    db,
+    walletCreditStatements(db, {
+      ...params,
+      note: params.note ?? '',
+      nowMs: params.nowMs ?? Date.now(),
+    }),
+    params.idempotencyKey,
+  );
+  if (!posted) {
+    throw new Error(`Failed to credit wallet for userId=${params.userId} key=${params.idempotencyKey}`);
   }
-
-  const ledgerId = createId('led');
-  await db
-    .prepare(
-      `INSERT INTO wallet_ledger (
-        id, user_id, entry_type, amount_vnd, balance_after_vnd,
-        reference_type, reference_id, idempotency_key, note, created_by, created_at
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
-    )
-    .bind(
-      ledgerId,
-      params.userId,
-      params.entryType,
-      params.amountVnd,
-      updated.balance_vnd,
-      params.referenceType,
-      params.referenceId,
-      params.idempotencyKey,
-      params.note ?? '',
-      params.createdBy ?? null,
-      nowMs,
-    )
-    .run();
-
-  const ledgerEntry = await db
-    .prepare('SELECT * FROM wallet_ledger WHERE id = ?1')
-    .bind(ledgerId)
-    .first<WalletLedgerRow>();
-
   return {
     ok: true,
-    ledgerEntry: ledgerEntry!,
-    balanceAfterVnd: updated.balance_vnd,
-    replayed: false,
+    ledgerEntry: posted.entry,
+    balanceAfterVnd: posted.entry.balance_after_vnd,
+    replayed: posted.replayed,
   };
 }
 

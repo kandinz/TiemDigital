@@ -88,8 +88,11 @@ Hàng giao cho khách được mã hóa, mỗi món một dòng trong `delivered
 | Giao thiếu | Giao phần đã có, mua bù ở nguồn sau |
 | NCC từ chối | Thử nguồn kế tiếp |
 | Đang xử lý | Hỏi lại sau 1, 2, 5, 10 rồi 30 phút một lần, quá 24 giờ thì tạo ticket |
-| Không rõ kết quả | Tra lại ở NCC nếu có API; vẫn không rõ thì dừng, tạo ticket, không mua nguồn khác |
+| Không rõ kết quả | Dừng, tạo ticket, không mua nguồn khác; NCC có API tra cứu thì tiếp tục hỏi lại |
+| Worker dừng giữa lúc gọi | Sau 15 phút tạo ticket, không tự mua lại |
 | Hết nguồn | Tạo ticket, báo Telegram |
+
+Giao lại một đơn chỉ mua phần chưa giao và không đang chờ NCC. Điều kiện này nằm ngay trong câu lệnh ghi `purchase_key`, nên hai lượt giao chạy cùng lúc cũng không mua trùng. Mỗi lần mua thử dùng một `purchase_key` mới. Lần mua đã chuyển thành ticket thì admin phải xác nhận đã kiểm tra ở NCC mới mua lại được.
 
 ### Adapter
 
@@ -126,6 +129,7 @@ Trong kho riêng, admin tìm, sửa, đánh dấu lỗi hoặc xóa được t�
 
 Bốn loại ticket: `fulfillment_issue`, `warranty_claim`, `payment_issue`, `general_support`. Trạng thái: `open`, `in_progress`, `resolved`, `rejected`.
 
+- Ticket do hệ thống tạo ghi mã NCC, giá vốn và lỗi kỹ thuật cho admin. API của khách thay bằng lời báo chung.
 - Điều kiện bảo hành chép vào đơn lúc mua, sửa sản phẩm sau đó không ảnh hưởng đơn cũ.
 - Hạn bảo hành tính từ lúc giao, theo ngày, theo tháng hoặc trọn đời.
 - Món đổi giữ nguyên hạn của món cũ.
@@ -146,7 +150,7 @@ Cấu trúc đầy đủ ở `workers/db/schema.sql`, gồm 21 bảng:
 | Hỗ trợ | `tickets`, `ticket_messages`, `ticket_attachments` |
 | Hệ thống | `system_settings`, `audit_logs` |
 
-Bốn loại dữ liệu mã hóa AES-256-GCM bằng khóa sinh từ `DELIVERY_KEY`: nội dung kho, hàng đã giao, API key NCC, token bot Telegram.
+Dữ liệu mã hóa AES-256-GCM bằng khóa sinh từ `DELIVERY_KEY`: nội dung kho, hàng đã giao, phản hồi thô của NCC, API key NCC, token bot Telegram.
 
 ## Mã nguồn backend
 
@@ -185,7 +189,7 @@ Bốn loại dữ liệu mã hóa AES-256-GCM bằng khóa sinh từ `DELIVERY_K
 
 Test ở `tests/` chạy thẳng code Worker với D1 dựng bằng `node:sqlite`, KV và hub giả lập trong `tests/helpers/`. NCC được giả lập bằng cách thay hàm gọi mạng.
 
-D1 giả lập trả kết quả ngay, không có độ trễ mạng. Test cho các thao tác chạy cùng lúc cần tự thêm độ trễ thì mới thấy lỗi tranh chấp như trên D1 thật.
+D1 giả lập trả kết quả ngay, không có độ trễ mạng. Test cho các thao tác chạy cùng lúc phải bọc D1 bằng `withLatency` trong `tests/helpers/mockD1.ts` thì mới thấy lỗi tranh chấp như trên D1 thật.
 
 ## Tình trạng
 

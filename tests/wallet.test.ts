@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { withLatency } from './helpers/mockD1.ts';
 import { createTestContext } from './helpers/testEnv.ts';
 import { createOrder } from '../workers/services/orders.ts';
-import { creditWalletAtomic, getWalletBalance, reconcileWallets } from '../workers/services/wallet.ts';
+import { creditWalletAtomic, debitWalletAtomic, getWalletBalance, reconcileWallets } from '../workers/services/wallet.ts';
 import { encryptSecret } from '../workers/lib/crypto.ts';
 
 describe('Wallet & Immutable Ledger', () => {
@@ -111,5 +112,65 @@ describe('Wallet & Immutable Ledger', () => {
     expect(report.ok).toBe(true);
     expect(report.mismatches).toHaveLength(0);
     expect(report.negativeWallets).toBe(0);
+  });
+
+  it('applies a debit or credit once when the same key arrives twice at the same time', async () => {
+    const ctx = createTestContext();
+    await ctx.seedUser({ id: 'u4', username: 'user4' });
+    const db = withLatency(ctx.env.DB);
+    const base = { userId: 'u4', referenceType: 'test', referenceId: 'same' };
+    const credit = () =>
+      creditWalletAtomic(db, { ...base, amountVnd: 300_000, entryType: 'admin_credit', idempotencyKey: 'same_credit' });
+    const debit = () => debitWalletAtomic(db, { ...base, amountVnd: 100_000, idempotencyKey: 'same_debit' });
+
+    const credits = await Promise.all([credit(), credit(), credit()]);
+    expect(credits.map((r) => r.replayed).sort()).toEqual([false, true, true]);
+    expect(await getWalletBalance(ctx.env.DB, 'u4')).toBe(300_000);
+
+    const debits = await Promise.all([debit(), debit(), debit()]);
+    expect(debits.every((r) => r.ok && r.balanceAfterVnd === 200_000)).toBe(true);
+    expect(debits.map((r) => r.replayed).sort()).toEqual([false, true, true]);
+    expect(await getWalletBalance(ctx.env.DB, 'u4')).toBe(200_000);
+    expect((await reconcileWallets(ctx.env.DB)).ok).toBe(true);
+  });
+
+  it('refuses a debit larger than the balance without touching the ledger', async () => {
+    const ctx = createTestContext();
+    await ctx.seedUser({ id: 'u5', username: 'user5' });
+    const result = await debitWalletAtomic(ctx.env.DB, {
+      userId: 'u5',
+      amountVnd: 1,
+      referenceType: 'test',
+      referenceId: 'poor',
+      idempotencyKey: 'poor_debit',
+    });
+    expect(result).toEqual({ ok: false, reason: 'insufficient_balance', balanceAfterVnd: 0 });
+    const ledger = await ctx.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM wallet_ledger WHERE user_id = 'u5'`).first<{ cnt: number }>();
+    expect(ledger?.cnt).toBe(0);
+  });
+
+  it('creates one order when the same checkout arrives twice over a slow database', async () => {
+    const ctx = createTestContext();
+    await ctx.seedUser({ id: 'u6', username: 'user6' });
+    await creditWalletAtomic(ctx.env.DB, {
+      userId: 'u6',
+      amountVnd: 1_000_000,
+      entryType: 'admin_credit',
+      referenceType: 'test',
+      referenceId: 'seed',
+      idempotencyKey: 'seed_u6',
+    });
+    const env = { ...ctx.env, DB: withLatency(ctx.env.DB) };
+    const checkout = () =>
+      createOrder(env, {
+        userId: 'u6',
+        items: [{ productId: 'prod_chatgpt_plus', quantity: 1 }],
+        paymentMethod: 'wallet',
+        idempotencyKey: 'slow_click_key_1234',
+      });
+    const [r1, r2] = await Promise.all([checkout(), checkout()]);
+    expect(r1.order?.id).toBeTruthy();
+    expect(r1.order?.id).toBe(r2.order?.id);
+    expect(await getWalletBalance(ctx.env.DB, 'u6')).toBe(1_000_000 - 349_000);
   });
 });

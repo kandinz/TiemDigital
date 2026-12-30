@@ -165,7 +165,7 @@ Cài ở `/admin/settings`: dán token bot, nhắn cho bot một tin, bấm dò 
 | `[CRITICAL]` | Số dư ví lệch sổ cái | Dừng cộng trừ ví tay, xem [Ví lệch sổ cái](#ví-lệch-sổ-cái) |
 | `[ERROR 500]` | API gặp lỗi chưa xử lý | Xem log Worker |
 | `[ORDER]` | Đơn đã nhận tiền nhưng giao lỗi | Xem [Đơn đã trả tiền nhưng chưa giao](#đơn-đã-trả-tiền-nhưng-chưa-giao) |
-| `[SUPPLIER]` | Lần mua không rõ kết quả, hoặc số dư NCC thấp | Kiểm tra trên trang NCC, hoặc nạp thêm tiền |
+| `[SUPPLIER]` | Lần mua không rõ kết quả, bị gián đoạn hoặc quá 24 giờ; hoặc số dư NCC thấp | Kiểm tra trên trang NCC, hoặc nạp thêm tiền |
 | `[SUPPLIER_FALLBACK]` | Nguồn chính hết hàng, đang dùng nguồn dự phòng | Xem lại giá vốn và lãi |
 | `[OUT_OF_STOCK]` | Mọi nguồn đều hết, sản phẩm tự chuyển hết hàng | Thêm nguồn hoặc chờ NCC có hàng |
 | `[RESTOCKED]` | NCC có hàng, sản phẩm tự mở bán lại | Không cần làm gì |
@@ -187,11 +187,13 @@ npx wrangler tail --config wrangler.worker.jsonc --env production
 ### Đơn đã trả tiền nhưng chưa giao
 
 1. Mở đơn ở `/admin/orders`, xem danh sách lần mua NCC.
-2. Có lần mua `processing`, `uncertain` hoặc `pending_call`: tra mã mua (`purchase_key`) hoặc mã đơn trên trang NCC trước. **Không bấm thử giao lại**, vì hệ thống chỉ trừ phần hàng đã giao chứ không trừ lần mua đang chờ, nên có thể mua thêm một lần nữa.
-3. NCC đã giao: chép hàng vào ô giao tay của đơn.
-4. NCC chắc chắn không bán: đổi nguồn hoặc nhập kho rồi thử giao lại, hoặc giao tay.
+2. Lần mua **đang xử lý** hoặc **không rõ kết quả**: hệ thống vẫn tự hỏi lại NCC. Bấm thử giao lại cũng không mua thêm phần này.
+3. Lần mua **đã tạo ticket**: hệ thống không biết NCC đã giao hay chưa và không hỏi lại nữa. Tra mã mua (`purchase_key`) hoặc mã đơn trên trang NCC:
+   - NCC đã giao: chép hàng vào ô giao tay của đơn.
+   - NCC chắc chắn không bán: tích ô xác nhận rồi thử giao lại. Xác nhận sai thì sẽ mua hai lần.
+4. Mọi lần mua đều **thất bại**: đổi nguồn hoặc nhập kho rồi thử giao lại, hoặc giao tay.
 
-Trạng thái `pending_call` kéo dài nghĩa là Worker dừng giữa lúc gọi NCC. Hệ thống không tự hỏi lại trạng thái này.
+Worker dừng giữa lúc gọi NCC thì sau 15 phút lần mua đó tự chuyển thành ticket và có cảnh báo `[SUPPLIER]`.
 
 ### Khách chuyển khoản nhưng đơn chưa nhận tiền
 

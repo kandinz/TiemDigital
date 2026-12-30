@@ -6,6 +6,7 @@ import { createId } from '../../lib/ids.ts';
 import { calculateWarrantyExpiresAt } from '../../lib/warranty.ts';
 import { recordAuditLog } from '../../services/audit.ts';
 import { fulfillOrder } from '../../services/orders.ts';
+import { countCoveredUnits } from '../../services/suppliers.ts';
 
 export const adminOrderRoutes = new Hono<AppEnv>();
 
@@ -103,10 +104,33 @@ adminOrderRoutes.get('/:id', async (c) => {
   });
 });
 
+const retrySchema = z.object({ supplierChecked: z.boolean().optional() });
+
+/** Giao lại phần còn thiếu; phần đang chờ NCC trả kết quả thì không mua thêm. */
 adminOrderRoutes.post('/:id/retry-fulfillment', async (c) => {
   const id = c.req.param('id');
+  const parsed = retrySchema.safeParse(await c.req.json().catch(() => ({})));
+  const unverified = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM supplier_purchases WHERE order_id = ?1 AND status = 'escalated_ticket'`,
+  )
+    .bind(id)
+    .first<{ cnt: number }>();
+  if ((unverified?.cnt ?? 0) > 0 && !(parsed.success && parsed.data.supplierChecked)) {
+    return c.json(
+      { error: 'Đơn có lần mua chưa rõ kết quả. Kiểm tra trên trang NCC rồi xác nhận trước khi thử giao lại.' },
+      409,
+    );
+  }
+
   const status = await fulfillOrder(c.env, id);
-  return c.json({ ok: true, status });
+  const items = await c.env.DB.prepare('SELECT id FROM order_items WHERE order_id = ?1')
+    .bind(id)
+    .all<{ id: string }>();
+  let waitingUnits = 0;
+  for (const item of items.results) {
+    waitingUnits += (await countCoveredUnits(c.env.DB, item.id)).inFlight;
+  }
+  return c.json({ ok: true, status, waitingUnits });
 });
 
 const manualDeliverSchema = z.object({

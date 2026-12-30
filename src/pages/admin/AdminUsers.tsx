@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Ban, ExternalLink, RefreshCw, Shield, Users, Wallet } from 'lucide-react';
 import { Modal } from '../../components/Modal.tsx';
-import { apiRequest, generateIdempotencyKey } from '../../lib/api.ts';
+import { apiRequest, createRequestKey } from '../../lib/api.ts';
 import { formatDateTime, formatVnd } from '../../lib/format.ts';
 import { showError, showToast } from '../../lib/toast.ts';
 import {
@@ -56,6 +56,8 @@ export function AdminUsers() {
   const [direction, setDirection] = useState<'credit' | 'debit'>('credit');
   const [amountVnd, setAmountVnd] = useState('');
   const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [requestKey] = useState(() => createRequestKey('usr_adj'));
 
   const load = useCallback(async () => {
     setError(null);
@@ -96,18 +98,20 @@ export function AdminUsers() {
 
   const handleAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adjustTarget) return;
+    if (!adjustTarget || submitting) return;
+    setSubmitting(true);
+    const adjustment = {
+      userId: adjustTarget.id,
+      direction,
+      amountVnd: Number(amountVnd),
+      reason: reason.trim(),
+    };
     try {
       await apiRequest('/api/admin/finance/adjust', {
         method: 'POST',
-        body: JSON.stringify({
-          userId: adjustTarget.id,
-          direction,
-          amountVnd: Number(amountVnd),
-          reason: reason.trim(),
-          idempotencyKey: generateIdempotencyKey('usr_adj'),
-        }),
+        body: JSON.stringify({ ...adjustment, idempotencyKey: requestKey.keyFor(adjustment) }),
       });
+      requestKey.reset();
       showToast(`Đã điều chỉnh ví cho ${adjustTarget.username ?? adjustTarget.name}.`);
       setAdjustTarget(null);
       setAmountVnd('');
@@ -115,6 +119,8 @@ export function AdminUsers() {
       await load();
     } catch (err) {
       showError(err);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -294,8 +300,8 @@ export function AdminUsers() {
               >
                 Hủy
               </button>
-              <button type="submit" className="btn-primary cursor-pointer px-5 py-2 text-sm">
-                Xác nhận
+              <button type="submit" disabled={submitting} className="btn-primary cursor-pointer px-5 py-2 text-sm">
+                {submitting ? 'Đang xử lý...' : 'Xác nhận'}
               </button>
             </div>
           </form>

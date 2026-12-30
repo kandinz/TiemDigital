@@ -16,6 +16,10 @@ export const AUTO_SUPPLIER_OOS_REASON = 'No supplier offer currently has availab
 
 const POLL_BACKOFF_MINUTES = [1, 2, 5, 10, 30];
 const MAX_POLL_DURATION_MS = 24 * 60 * 60 * 1000;
+/** Còn `pending_call` sau ngần này nghĩa là Worker đã dừng giữa chừng; một lượt cron chạy tối đa 15 phút. */
+const STALE_CALL_MS = 15 * 60 * 1000;
+/** Lần mua có thể vẫn đang được NCC giao, nên phần hàng đó không được mua thêm. */
+const IN_FLIGHT_STATUSES = `('pending_call', 'processing', 'uncertain')`;
 
 export interface SupplierRow {
   id: string;
@@ -68,6 +72,28 @@ export interface SupplierPurchaseOutcome {
 function getNextPollDelayMs(retryCount: number): number {
   const index = Math.min(Math.max(retryCount, 0), POLL_BACKOFF_MINUTES.length - 1);
   return POLL_BACKOFF_MINUTES[index] * 60 * 1000;
+}
+
+/** Số món của một dòng đơn đã giao, và số món đang chờ NCC trả kết quả. */
+export async function countCoveredUnits(
+  db: D1Database,
+  orderItemId: string,
+): Promise<{ delivered: number; inFlight: number }> {
+  const row = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM delivered_items WHERE order_item_id = ?1 AND status = 'active') AS delivered,
+         (SELECT COALESCE(SUM(quantity_requested - quantity_delivered), 0) FROM supplier_purchases
+          WHERE order_item_id = ?1 AND status IN ${IN_FLIGHT_STATUSES}) AS in_flight`,
+    )
+    .bind(orderItemId)
+    .first<{ delivered: number; in_flight: number }>();
+  return { delivered: row?.delivered ?? 0, inFlight: row?.in_flight ?? 0 };
+}
+
+/** Phản hồi thô của NCC có thể chứa tài khoản hoặc key vừa mua, nên phải mã hóa như hàng đã giao. */
+async function encryptSummary(env: Env, rawSummary: string | undefined): Promise<string | null> {
+  return rawSummary ? encryptSecret(rawSummary, env.DELIVERY_KEY) : null;
 }
 
 async function createFulfillmentTicket(
@@ -162,6 +188,7 @@ async function saveDeliveredUnits(
  * Điều phối tự mua từ nhiều NCC theo thứ tự ưu tiên.
  * Quy tắc an toàn:
  * - Luôn lưu purchase_key vào D1 TRƯỚC KHI gọi HTTP tới NCC.
+ * - Hàng đã giao cộng hàng đang chờ NCC không bao giờ vượt số lượng khách đặt, kể cả khi hai lượt giao chạy cùng lúc.
  * - Bỏ qua nguồn giá vốn cao hơn giá khách đã trả hoặc hết hàng/thiếu số dư.
  * - Khi gặp lỗi không rõ kết quả (uncertain): KHÔNG tự nhảy sang NCC khác mua trùng; lập tức tra cứu lại hoặc chuyển ticket cho admin.
  * - Khi tất cả nguồn đều lỗi/hết hàng: KHÔNG tự động hoàn tiền vào ví; tự động tạo fulfillment_issue ticket.
@@ -218,6 +245,7 @@ export async function purchaseFromOffers(
   let anyOfferAvailable = false;
   let deliveredFromBackupOffer: { priority: number; supplierName: string; stockCount: number | null; costVnd: number } | null = null;
   let sawTransientQuoteError = false;
+  let coveredByOtherRun = false;
 
   // Bước 1: Duyệt từng nguồn NCC theo priority từ cao xuống thấp.
   for (let idx = 0; idx < offersRes.results.length && remaining > 0; idx += 1) {
@@ -315,14 +343,27 @@ export async function purchaseFromOffers(
 
     // Bước 3: Lưu purchase_key tất định vào D1 TRƯỚC KHI gửi request mua hàng.
     const purchaseId = createId('pur');
-    const purchaseKey = `td_${params.orderItem.id}_${offer.id}_${deliveredCount}_${buyQty}`;
-    await db
+    const attempts = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM supplier_purchases WHERE order_item_id = ?1')
+      .bind(params.orderItem.id)
+      .first<{ cnt: number }>();
+    const purchaseKey = `td_${params.orderItem.id}_${offer.id}_${attempts?.cnt ?? 0}`;
+    const claimed = await db
       .prepare(
         `INSERT INTO supplier_purchases (
           id, order_id, order_item_id, offer_id, supplier_id, purchase_key,
           external_product_id, quantity_requested, quantity_delivered, unit_cost_vnd,
           total_cost_vnd, status, retry_count, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, 0, 'pending_call', 0, ?10, ?10)`,
+        )
+        SELECT ?1, ?2, oi.id, ?4, ?5, ?6, ?7, ?8, 0, ?9, 0, 'pending_call', 0, ?10, ?10
+        FROM order_items oi
+        WHERE oi.id = ?3
+          AND oi.quantity >= ?8
+            + (SELECT COUNT(*) FROM delivered_items WHERE order_item_id = oi.id AND status = 'active')
+            + (SELECT COALESCE(SUM(quantity_requested - quantity_delivered), 0) FROM supplier_purchases
+               WHERE order_item_id = oi.id AND status IN ${IN_FLIGHT_STATUSES})
+        ON CONFLICT (purchase_key) DO NOTHING
+        RETURNING id`,
       )
       .bind(
         purchaseId,
@@ -336,7 +377,12 @@ export async function purchaseFromOffers(
         quote.costVnd,
         nowMs,
       )
-      .run();
+      .first<{ id: string }>();
+    if (!claimed) {
+      // Một lượt giao khác đang mua phần này.
+      coveredByOtherRun = true;
+      break;
+    }
 
     // Bước 4: Gọi adapter mua hàng và bọc mọi ngoại lệ mạng thành kết quả uncertain.
     let result;
@@ -387,7 +433,7 @@ export async function purchaseFromOffers(
           payloads.length,
           unitCost,
           actualCost,
-          result.rawSummary ?? null,
+          await encryptSummary(env, result.rawSummary),
           result.error ?? null,
           nowMs,
           purchaseId,
@@ -425,7 +471,7 @@ export async function purchaseFromOffers(
                raw_summary = ?3, updated_at = ?4
            WHERE id = ?5`,
         )
-        .bind(result.supplierOrderId ?? null, nextPollAt, result.rawSummary ?? null, nowMs, purchaseId)
+        .bind(result.supplierOrderId ?? null, nextPollAt, await encryptSummary(env, result.rawSummary), nowMs, purchaseId)
         .run();
       pendingCount += buyQty;
       remaining -= buyQty;
@@ -439,7 +485,7 @@ export async function purchaseFromOffers(
            SET status = 'failed', last_error = ?1, raw_summary = ?2, updated_at = ?3
            WHERE id = ?4`,
         )
-        .bind(result.error ?? 'Supplier rejected order', result.rawSummary ?? null, nowMs, purchaseId)
+        .bind(result.error ?? 'Supplier rejected order', await encryptSummary(env, result.rawSummary), nowMs, purchaseId)
         .run();
       diagnostics.push(`${offer.supplier_code}: failed (${result.error ?? 'rejected'})`);
       continue;
@@ -593,7 +639,7 @@ export async function purchaseFromOffers(
     }
   }
 
-  if (remaining > 0 && !escalatedTicketId) {
+  if (remaining > 0 && !escalatedTicketId && !coveredByOtherRun) {
     escalatedTicketId = await createFulfillmentTicket(db, {
       userId: params.userId,
       orderId: params.orderItem.order_id,
@@ -624,8 +670,185 @@ export async function purchaseFromOffers(
   };
 }
 
+interface PendingPurchaseRow {
+  id: string;
+  status: SupplierPurchaseStatus;
+  order_id: string;
+  order_item_id: string;
+  supplier_id: string;
+  purchase_key: string;
+  supplier_order_id: string | null;
+  quantity_requested: number;
+  unit_cost_vnd: number;
+  retry_count: number;
+  created_at: number;
+  adapter_key: string;
+  base_url: string;
+  api_key_encrypted: string | null;
+  supplier_code: string;
+  product_id: string;
+  product_name: string;
+  unit_price_vnd: number;
+  warranty_type: WarrantyType;
+  warranty_duration: number;
+  customer_input_value: string | null;
+  user_id: string;
+}
+
+/** Chuyển một lần mua chưa rõ kết quả cho admin; hệ thống không tự hỏi lại lần mua này nữa. */
+async function escalatePurchase(
+  env: Env,
+  row: PendingPurchaseRow,
+  reason: { subject: string; description: string },
+  nowMs: number,
+): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE supplier_purchases SET status = 'escalated_ticket', next_poll_at = NULL, updated_at = ?1 WHERE id = ?2`,
+  )
+    .bind(nowMs, row.id)
+    .run();
+  const ticketId = await createFulfillmentTicket(env.DB, {
+    userId: row.user_id,
+    orderId: row.order_id,
+    orderItemId: row.order_item_id,
+    supplierId: row.supplier_id,
+    priority: 'urgent',
+    ...reason,
+    nowMs,
+  });
+  await sendAdminTelegramAlert(env, `[SUPPLIER] ${reason.subject}: ${row.purchase_key} -> ticket ${ticketId}`);
+}
+
+/** Hỏi lại một lần mua; trả về 'waiting' khi NCC chưa có kết quả. */
+async function pollPurchase(
+  env: Env,
+  row: PendingPurchaseRow,
+  nowMs: number,
+): Promise<'completed' | 'escalated' | 'waiting'> {
+  const db = env.DB;
+  if (row.status === 'pending_call') {
+    await escalatePurchase(
+      env,
+      row,
+      {
+        subject: `Lần mua NCC bị gián đoạn (${row.supplier_code})`,
+        description: `Hệ thống dừng giữa lúc gọi ${row.supplier_code}, chưa rõ đã mua được hay chưa (purchase_key=${row.purchase_key}). Admin vui lòng kiểm tra trên trang NCC trước khi thử giao lại.`,
+      },
+      nowMs,
+    );
+    return 'escalated';
+  }
+  if (nowMs - row.created_at > MAX_POLL_DURATION_MS) {
+    await escalatePurchase(
+      env,
+      row,
+      {
+        subject: `Đơn NCC quá 24 giờ chưa hoàn tất (${row.supplier_code})`,
+        description: `Giao dịch purchase_key=${row.purchase_key} đã quá 24 giờ chưa nhận đủ hàng từ ${row.supplier_code}. Admin vui lòng kiểm tra trực tiếp.`,
+      },
+      nowMs,
+    );
+    return 'escalated';
+  }
+
+  const adapter = getSupplierAdapter(row.adapter_key);
+  if (!adapter) {
+    throw new Error(`Adapter not registered: ${row.adapter_key}`);
+  }
+  const apiKey = row.api_key_encrypted
+    ? await decryptSecret(row.api_key_encrypted, env.DELIVERY_KEY)
+    : '';
+  const usdVndRate = await getSetting<number>(db, 'pricing.usd_vnd_rate', 25_500);
+  const ctx = { baseUrl: row.base_url, apiKey, usdVndRate };
+
+  let lookup = null;
+  if (row.supplier_order_id && adapter.getOrderStatus) {
+    lookup = await adapter.getOrderStatus(ctx, row.supplier_order_id, row.purchase_key);
+  } else if (adapter.listRecentOrders) {
+    const matches = await adapter.listRecentOrders(ctx, row.purchase_key);
+    lookup = matches[0] ?? null;
+  }
+
+  if (lookup && (lookup.outcome === 'succeeded' || lookup.outcome === 'partial')) {
+    const payloads = lookup.deliveredPayloads ?? [];
+    const unitCost = lookup.unitCostVnd ?? row.unit_cost_vnd;
+    const totalCost = lookup.totalCostVnd ?? unitCost * payloads.length;
+    if (payloads.length > 0) {
+      await saveDeliveredUnits(env, {
+        orderItem: {
+          id: row.order_item_id,
+          order_id: row.order_id,
+          product_id: row.product_id,
+          product_name: row.product_name,
+          unit_price_vnd: row.unit_price_vnd,
+          warranty_type: row.warranty_type,
+          warranty_duration: row.warranty_duration,
+          customer_input_value: row.customer_input_value,
+        },
+        supplierId: row.supplier_id,
+        purchaseId: row.id,
+        payloads,
+        unitCostVnd: unitCost,
+        nowMs,
+      });
+    }
+    await db
+      .prepare(
+        `UPDATE supplier_purchases
+         SET status = ?1, quantity_delivered = ?2, unit_cost_vnd = ?3,
+             total_cost_vnd = ?4, next_poll_at = NULL, last_error = NULL, updated_at = ?5
+         WHERE id = ?6`,
+      )
+      .bind(
+        payloads.length >= row.quantity_requested ? 'succeeded' : 'partial',
+        payloads.length,
+        unitCost,
+        totalCost,
+        nowMs,
+        row.id,
+      )
+      .run();
+    await db
+      .prepare(
+        `UPDATE order_items
+         SET delivered_quantity = (
+           SELECT COUNT(*) FROM delivered_items WHERE order_item_id = ?1 AND status = 'active'
+         ), updated_at = ?2
+         WHERE id = ?1`,
+      )
+      .bind(row.order_item_id, nowMs)
+      .run();
+    await db
+      .prepare(
+        `UPDATE orders
+         SET status = CASE
+           WHEN (SELECT SUM(delivered_quantity) FROM order_items WHERE order_id = ?1) >= (SELECT SUM(quantity) FROM order_items WHERE order_id = ?1)
+             THEN 'delivered'
+           WHEN (SELECT SUM(delivered_quantity) FROM order_items WHERE order_id = ?1) > 0
+             THEN 'partial'
+           ELSE status
+         END,
+         cost_total_vnd = (
+           SELECT COALESCE(SUM(cost_vnd), 0) FROM delivered_items WHERE order_id = ?1 AND status != 'revoked'
+         ),
+         delivered_at = CASE
+           WHEN (SELECT SUM(delivered_quantity) FROM order_items WHERE order_id = ?1) >= (SELECT SUM(quantity) FROM order_items WHERE order_id = ?1)
+             THEN COALESCE(delivered_at, ?2)
+           ELSE delivered_at
+         END,
+         updated_at = ?2
+         WHERE id = ?1`,
+      )
+      .bind(row.order_id, nowMs)
+      .run();
+    return 'completed';
+  }
+  return 'waiting';
+}
+
 /**
  * Tự động hỏi lại các giao dịch NCC đang processing hoặc uncertain theo lịch backoff (1, 2, 5, 10, 30 phút).
+ * Mỗi lần mua được xử lý riêng, nên một NCC lỗi không giữ chân các đơn khác.
  */
 export async function pollPendingSupplierPurchases(
   env: Env,
@@ -641,163 +864,42 @@ export async function pollPendingSupplierPurchases(
        JOIN suppliers s ON s.id = p.supplier_id
        JOIN order_items oi ON oi.id = p.order_item_id
        JOIN orders o ON o.id = p.order_id
-       WHERE p.status IN ('processing', 'uncertain')
-         AND (p.next_poll_at IS NULL OR p.next_poll_at <= ?1)
+       WHERE (p.status IN ('processing', 'uncertain') AND (p.next_poll_at IS NULL OR p.next_poll_at <= ?1))
+          OR (p.status = 'pending_call' AND p.updated_at <= ?2)
        ORDER BY p.next_poll_at ASC
        LIMIT 30`,
     )
-    .bind(nowMs)
-    .all<{
-      id: string;
-      order_id: string;
-      order_item_id: string;
-      supplier_id: string;
-      purchase_key: string;
-      supplier_order_id: string | null;
-      quantity_requested: number;
-      unit_cost_vnd: number;
-      retry_count: number;
-      created_at: number;
-      adapter_key: string;
-      base_url: string;
-      api_key_encrypted: string | null;
-      supplier_code: string;
-      product_id: string;
-      product_name: string;
-      unit_price_vnd: number;
-      warranty_type: WarrantyType;
-      warranty_duration: number;
-      customer_input_value: string | null;
-      user_id: string;
-    }>();
+    .bind(nowMs, nowMs - STALE_CALL_MS)
+    .all<PendingPurchaseRow>();
 
   let completed = 0;
   let escalated = 0;
 
   for (const row of rows.results) {
-    if (nowMs - row.created_at > MAX_POLL_DURATION_MS) {
-      await db
-        .prepare(
-          `UPDATE supplier_purchases SET status = 'escalated_ticket', next_poll_at = NULL, updated_at = ?1 WHERE id = ?2`,
-        )
-        .bind(nowMs, row.id)
-        .run();
-      await createFulfillmentTicket(db, {
-        userId: row.user_id,
-        orderId: row.order_id,
-        orderItemId: row.order_item_id,
-        supplierId: row.supplier_id,
-        priority: 'urgent',
-        subject: `Đơn NCC quá 24 giờ chưa hoàn tất (${row.supplier_code})`,
-        description: `Giao dịch purchase_key=${row.purchase_key} đã quá 24 giờ chưa nhận đủ hàng từ ${row.supplier_code}. Admin vui lòng kiểm tra trực tiếp.`,
-        nowMs,
-      });
-      escalated += 1;
-      continue;
-    }
-
-    const adapter = getSupplierAdapter(row.adapter_key);
-    if (!adapter) {
-      continue;
-    }
-    const apiKey = row.api_key_encrypted
-      ? await decryptSecret(row.api_key_encrypted, env.DELIVERY_KEY)
-      : '';
-    const usdVndRate = await getSetting<number>(db, 'pricing.usd_vnd_rate', 25_500);
-    const ctx = { baseUrl: row.base_url, apiKey, usdVndRate };
-
-    let lookup = null;
-    if (row.supplier_order_id && adapter.getOrderStatus) {
-      lookup = await adapter.getOrderStatus(ctx, row.supplier_order_id, row.purchase_key);
-    } else if (adapter.listRecentOrders) {
-      const matches = await adapter.listRecentOrders(ctx, row.purchase_key);
-      lookup = matches[0] ?? null;
-    }
-
-    if (lookup && (lookup.outcome === 'succeeded' || lookup.outcome === 'partial')) {
-      const payloads = lookup.deliveredPayloads ?? [];
-      const unitCost = lookup.unitCostVnd ?? row.unit_cost_vnd;
-      const totalCost = lookup.totalCostVnd ?? unitCost * payloads.length;
-      if (payloads.length > 0) {
-        await saveDeliveredUnits(env, {
-          orderItem: {
-            id: row.order_item_id,
-            order_id: row.order_id,
-            product_id: row.product_id,
-            product_name: row.product_name,
-            unit_price_vnd: row.unit_price_vnd,
-            warranty_type: row.warranty_type,
-            warranty_duration: row.warranty_duration,
-            customer_input_value: row.customer_input_value,
-          },
-          supplierId: row.supplier_id,
-          purchaseId: row.id,
-          payloads,
-          unitCostVnd: unitCost,
-          nowMs,
-        });
+    let lookupError: string | null = null;
+    try {
+      const outcome = await pollPurchase(env, row, nowMs);
+      if (outcome === 'completed') {
+        completed += 1;
+        continue;
       }
-      await db
-        .prepare(
-          `UPDATE supplier_purchases
-           SET status = ?1, quantity_delivered = ?2, unit_cost_vnd = ?3,
-               total_cost_vnd = ?4, next_poll_at = NULL, updated_at = ?5
-           WHERE id = ?6`,
-        )
-        .bind(
-          payloads.length >= row.quantity_requested ? 'succeeded' : 'partial',
-          payloads.length,
-          unitCost,
-          totalCost,
-          nowMs,
-          row.id,
-        )
-        .run();
-      await db
-        .prepare(
-          `UPDATE order_items
-           SET delivered_quantity = (
-             SELECT COUNT(*) FROM delivered_items WHERE order_item_id = ?1 AND status = 'active'
-           ), updated_at = ?2
-           WHERE id = ?1`,
-        )
-        .bind(row.order_item_id, nowMs)
-        .run();
-      await db
-        .prepare(
-          `UPDATE orders
-           SET status = CASE
-             WHEN (SELECT SUM(delivered_quantity) FROM order_items WHERE order_id = ?1) >= (SELECT SUM(quantity) FROM order_items WHERE order_id = ?1)
-               THEN 'delivered'
-             WHEN (SELECT SUM(delivered_quantity) FROM order_items WHERE order_id = ?1) > 0
-               THEN 'partial'
-             ELSE status
-           END,
-           cost_total_vnd = (
-             SELECT COALESCE(SUM(cost_vnd), 0) FROM delivered_items WHERE order_id = ?1 AND status != 'revoked'
-           ),
-           delivered_at = CASE
-             WHEN (SELECT SUM(delivered_quantity) FROM order_items WHERE order_id = ?1) >= (SELECT SUM(quantity) FROM order_items WHERE order_id = ?1)
-               THEN COALESCE(delivered_at, ?2)
-             ELSE delivered_at
-           END,
-           updated_at = ?2
-           WHERE id = ?1`,
-        )
-        .bind(row.order_id, nowMs)
-        .run();
-      completed += 1;
-      continue;
+      if (outcome === 'escalated') {
+        escalated += 1;
+        continue;
+      }
+    } catch (error) {
+      lookupError = error instanceof Error ? error.message : String(error);
+      console.error('Supplier purchase lookup failed', { purchaseId: row.id, error: lookupError });
     }
 
     const nextRetry = row.retry_count + 1;
     await db
       .prepare(
         `UPDATE supplier_purchases
-         SET retry_count = ?1, next_poll_at = ?2, updated_at = ?3
-         WHERE id = ?4`,
+         SET retry_count = ?1, next_poll_at = ?2, last_error = COALESCE(?3, last_error), updated_at = ?4
+         WHERE id = ?5`,
       )
-      .bind(nextRetry, nowMs + getNextPollDelayMs(nextRetry), nowMs, row.id)
+      .bind(nextRetry, nowMs + getNextPollDelayMs(nextRetry), lookupError, nowMs, row.id)
       .run();
   }
 

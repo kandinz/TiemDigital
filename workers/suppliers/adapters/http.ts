@@ -71,7 +71,8 @@ export async function fetchSupplierJson(
     }
   }
   if (!response.ok) {
-    throw new Error(`Supplier HTTP ${response.status} on ${url}`);
+    // Bỏ phần query: một số NCC nhận API key ở đó, còn thông báo lỗi thì được lưu và gửi đi nhiều nơi.
+    throw new Error(`Supplier HTTP ${response.status} on ${url.split('?')[0]}`);
   }
   return (typeof parsed === 'object' && parsed !== null ? parsed : { data: parsed }) as Record<string, unknown>;
 }

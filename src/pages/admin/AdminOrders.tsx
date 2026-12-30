@@ -66,6 +66,8 @@ export function AdminOrders() {
   const [detail, setDetail] = useState<AdminOrderDetail | null>(null);
   const [selectedItemId, setSelectedItemId] = useState('');
   const [deliverText, setDeliverText] = useState('');
+  const [retrying, setRetrying] = useState(false);
+  const [supplierChecked, setSupplierChecked] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -117,22 +119,35 @@ export function AdminOrders() {
       setDetail(res);
       setSelectedItemId(res.items[0]?.id ?? '');
       setDeliverText('');
+      setSupplierChecked(false);
     } catch (err) {
       showError(err);
     }
   };
 
+  const hasUnverifiedPurchase =
+    detail?.supplierPurchases.some((p) => p.status === 'escalated_ticket') ?? false;
+
   const handleRetry = async (id: string) => {
+    if (retrying) return;
+    setRetrying(true);
     try {
-      const res = await apiRequest<{ status: string }>(`/api/admin/orders/${id}/retry-fulfillment`, {
-        method: 'POST',
-      });
-      showToast(`Đã thử giao lại đơn hàng (${ORDER_STATUS_LABELS[res.status] ?? res.status}).`);
+      const res = await apiRequest<{ status: string; waitingUnits: number }>(
+        `/api/admin/orders/${id}/retry-fulfillment`,
+        { method: 'POST', body: JSON.stringify({ supplierChecked }) },
+      );
+      showToast(
+        res.waitingUnits > 0
+          ? `Đang chờ NCC trả kết quả cho ${res.waitingUnits} món, hệ thống không mua thêm phần này.`
+          : `Đã thử giao lại đơn hàng (${ORDER_STATUS_LABELS[res.status] ?? res.status}).`,
+      );
       await load();
       await openDetail(id);
       await refreshBadges();
     } catch (err) {
       showError(err);
+    } finally {
+      setRetrying(false);
     }
   };
 
@@ -332,12 +347,25 @@ export function AdminOrders() {
 
             {detail.order.paymentStatus === 'paid' && detail.order.status !== 'delivered' && (
               <div className="space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+                {hasUnverifiedPurchase && (
+                  <label className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
+                    <input
+                      type="checkbox"
+                      checked={supplierChecked}
+                      onChange={(e) => setSupplierChecked(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    Có lần mua chưa rõ kết quả. Tôi đã kiểm tra trên trang NCC và chắc chắn lần đó không mua được hàng.
+                  </label>
+                )}
                 <button
                   type="button"
+                  disabled={retrying || (hasUnverifiedPurchase && !supplierChecked)}
                   onClick={() => void handleRetry(detail.order.id)}
                   className={ROW_BUTTON_CLASS}
                 >
-                  <RefreshCw className="h-3.5 w-3.5" /> Thử giao lại tự động (kho / NCC)
+                  <RefreshCw className="h-3.5 w-3.5" />{' '}
+                  {retrying ? 'Đang giao lại...' : 'Thử giao lại tự động (kho / NCC)'}
                 </button>
                 <form onSubmit={handleManualDeliver} className="space-y-2">
                   <select

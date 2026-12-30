@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Landmark, ShieldCheck, Wallet } from 'lucide-react';
-import { apiRequest, generateIdempotencyKey } from '../../lib/api.ts';
+import { apiRequest, createRequestKey } from '../../lib/api.ts';
 import { LEDGER_TYPE_LABELS, formatDateTime, formatVnd } from '../../lib/format.ts';
 import { showError, showToast } from '../../lib/toast.ts';
 import {
@@ -51,6 +51,8 @@ export function AdminFinance() {
   const [direction, setDirection] = useState<'credit' | 'debit'>('credit');
   const [amountVnd, setAmountVnd] = useState('');
   const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [requestKey] = useState(() => createRequestKey('adj'));
   const [typeFilter, setTypeFilter] = useState('');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -83,23 +85,23 @@ export function AdminFinance() {
 
   const handleAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    const adjustment = { userId, direction, amountVnd: Number(amountVnd), reason };
     try {
       await apiRequest('/api/admin/finance/adjust', {
         method: 'POST',
-        body: JSON.stringify({
-          userId,
-          direction,
-          amountVnd: Number(amountVnd),
-          reason,
-          idempotencyKey: generateIdempotencyKey('adj'),
-        }),
+        body: JSON.stringify({ ...adjustment, idempotencyKey: requestKey.keyFor(adjustment) }),
       });
+      requestKey.reset();
       showToast('Đã cập nhật ví thủ công và ghi nhật ký kiểm toán.');
       setAmountVnd('');
       setReason('');
       await load();
     } catch (err) {
       showError(err);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -205,8 +207,8 @@ export function AdminFinance() {
           className="input-field"
         />
         <div className="flex justify-end sm:col-span-2">
-          <button type="submit" className="btn-primary cursor-pointer px-5 py-2 text-sm">
-            Thực hiện điều chỉnh
+          <button type="submit" disabled={submitting} className="btn-primary cursor-pointer px-5 py-2 text-sm">
+            {submitting ? 'Đang xử lý...' : 'Thực hiện điều chỉnh'}
           </button>
         </div>
       </form>

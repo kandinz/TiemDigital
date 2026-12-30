@@ -11,7 +11,7 @@ import {
   type PaymentIntentRow,
   type ReservedPayment,
 } from './payments.ts';
-import { purchaseFromOffers } from './suppliers.ts';
+import { countCoveredUnits, purchaseFromOffers } from './suppliers.ts';
 import { debitWalletAtomic } from './wallet.ts';
 
 export interface OrderRow {
@@ -119,6 +119,20 @@ async function createOrderFulfillmentTicket(
   return ticketId;
 }
 
+/** Ghi lại số món đã giao của một dòng đơn theo đúng danh sách hàng đã giao. */
+async function refreshDeliveredQuantity(db: D1Database, orderItemId: string, nowMs: number): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE order_items
+       SET delivered_quantity = (
+         SELECT COUNT(*) FROM delivered_items WHERE order_item_id = ?1 AND status = 'active'
+       ), updated_at = ?2
+       WHERE id = ?1`,
+    )
+    .bind(orderItemId, nowMs)
+    .run();
+}
+
 async function recalculateOrderStatus(db: D1Database, orderId: string, nowMs: number): Promise<OrderStatus> {
   const totals = await db
     .prepare(
@@ -164,6 +178,7 @@ async function recalculateOrderStatus(db: D1Database, orderId: string, nowMs: nu
 
 /**
  * Thực thi xuất kho riêng, mua đa NCC hoặc tạo hàng chờ giao tay cho đơn hàng đã thanh toán.
+ * Gọi lại được nhiều lần: chỉ giao phần chưa giao và không đang chờ NCC.
  */
 export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Date.now()): Promise<OrderStatus> {
   const db = env.DB;
@@ -181,8 +196,10 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
     .all<OrderItemRow>();
 
   for (const item of itemsRes.results) {
-    let remaining = Math.max(0, item.quantity - item.delivered_quantity);
+    const covered = await countCoveredUnits(db, item.id);
+    let remaining = Math.max(0, item.quantity - covered.delivered - covered.inFlight);
     if (remaining === 0) {
+      await refreshDeliveredQuantity(db, item.id, nowMs);
       continue;
     }
 
@@ -309,16 +326,7 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
       }
     }
 
-    await db
-      .prepare(
-        `UPDATE order_items
-         SET delivered_quantity = (
-           SELECT COUNT(*) FROM delivered_items WHERE order_item_id = ?1 AND status = 'active'
-         ), updated_at = ?2
-         WHERE id = ?1`,
-      )
-      .bind(item.id, nowMs)
-      .run();
+    await refreshDeliveredQuantity(db, item.id, nowMs);
   }
 
   return recalculateOrderStatus(db, orderId, nowMs);

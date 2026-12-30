@@ -14,8 +14,22 @@ export const ticketRoutes = new Hono<AppEnv>();
 
 ticketRoutes.use('*', requireAuth);
 
+const customerCategorySchema = z.enum(['warranty_claim', 'general_support']);
+
+/**
+ * Ticket hệ thống tự tạo ghi mã NCC, giá vốn, số dư và lỗi kỹ thuật cho admin.
+ * Khách chỉ được thấy lời báo chung dưới đây; nội dung gốc chỉ trả ở /api/admin/tickets.
+ */
+const SYSTEM_TICKET_SUBJECT = 'Shop đang xử lý đơn hàng của bạn';
+const SYSTEM_TICKET_TEXT =
+  'Đơn hàng có phần cần shop xử lý thêm. Shop đã nhận được thông báo và sẽ phản hồi tại đây; bạn có thể nhắn thêm nếu cần.';
+
+function isSystemTicket(row: TicketRow): boolean {
+  return !customerCategorySchema.safeParse(row.category).success;
+}
+
 const createTicketSchema = z.object({
-  category: z.enum(['warranty_claim', 'general_support']),
+  category: customerCategorySchema,
   subject: z.string().min(3).max(160),
   description: z.string().min(5).max(3000),
   reasonCode: z.string().max(80).optional(),
@@ -82,7 +96,7 @@ ticketRoutes.get('/:id', async (c) => {
     messages: messagesRes.results.map((m) => ({
       id: m.id,
       authorRole: m.author_role,
-      body: m.body,
+      body: m.author_role === 'system' && isSystemTicket(ticket) ? SYSTEM_TICKET_TEXT : m.body,
       createdAt: m.created_at,
     })),
     attachments: attachmentsRes.results.map((a) => ({
@@ -178,14 +192,15 @@ ticketRoutes.get('/:id/attachments/:attachmentId', async (c) => {
 });
 
 function mapTicketSummary(row: TicketRow) {
+  const isSystem = isSystemTicket(row);
   return {
     id: row.id,
     ticketCode: row.ticket_code,
     category: row.category,
     status: row.status,
     priority: row.priority,
-    subject: row.subject,
-    description: row.description,
+    subject: isSystem ? SYSTEM_TICKET_SUBJECT : row.subject,
+    description: isSystem ? SYSTEM_TICKET_TEXT : row.description,
     reasonCode: row.reason_code,
     orderId: row.order_id,
     deliveredItemId: row.delivered_item_id,

@@ -97,7 +97,7 @@ Nội dung `POST /orders`:
 | --- | --- |
 | `POST /tickets` | Tạo ticket `warranty_claim` (cần `deliveredItemId`) hoặc `general_support` |
 | `GET /tickets` | 100 ticket gần nhất |
-| `GET /tickets/:id` | Chi tiết, tin nhắn, ảnh |
+| `GET /tickets/:id` | Chi tiết, tin nhắn, ảnh. Ticket do hệ thống tạo chỉ hiện lời báo chung; nội dung gốc có ở `/admin/tickets` |
 | `POST /tickets/:id/messages` | Gửi tin nhắn với `body` |
 | `POST /tickets/:id/attachments` | Tải ảnh PNG, JPEG hoặc WebP, tối đa 5 MB, trường `file` |
 | `GET /tickets/:id/attachments/:attachmentId` | Xem ảnh |
@@ -169,7 +169,7 @@ Mọi endpoint dưới `/admin` yêu cầu quyền `admin`.
 | --- | --- |
 | `GET /admin/orders?status=` | 100 đơn gần nhất kèm lãi |
 | `GET /admin/orders/:id` | Chi tiết đơn, các lần mua NCC và hàng đã giao |
-| `POST /admin/orders/:id/retry-fulfillment` | Thử giao lại phần còn thiếu; đọc [cảnh báo](van-hanh.md#đơn-đã-trả-tiền-nhưng-chưa-giao) trước khi dùng |
+| `POST /admin/orders/:id/retry-fulfillment` | Giao lại phần chưa giao và không đang chờ NCC; trả `status` và `waitingUnits` (số món còn chờ NCC). Đơn có lần mua đã chuyển thành ticket thì trả 409 cho tới khi gửi `supplierChecked: true`, xem [cách xử lý](van-hanh.md#đơn-đã-trả-tiền-nhưng-chưa-giao) |
 | `POST /admin/orders/:id/manual-deliver` | Giao tay: `orderItemId`, `payloads` (tối đa 50), `unitCostVnd` |
 | `GET /admin/tickets?status=&category=` | 150 ticket, ticket mở và gấp xếp trước |
 | `GET /admin/tickets/:id` | Chi tiết ticket |

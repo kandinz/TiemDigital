@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest } from '../src/lib/api.ts';
+import { apiRequest, createRequestKey } from '../src/lib/api.ts';
 
 const originalFetch = globalThis.fetch;
 
@@ -32,5 +32,19 @@ describe('Frontend apiRequest client', () => {
     const res = await apiRequest<{ ok: boolean; items: number[] }>('/api/health');
     expect(res.ok).toBe(true);
     expect(res.items).toEqual([1, 2]);
+  });
+});
+
+describe('createRequestKey', () => {
+  it('keeps the key when the same content is sent again and changes it otherwise', () => {
+    const requestKey = createRequestKey('adj');
+    const first = requestKey.keyFor({ userId: 'u1', amountVnd: 100_000 });
+    expect(first).toMatch(/^adj_/);
+    expect(requestKey.keyFor({ userId: 'u1', amountVnd: 100_000 })).toBe(first);
+    expect(requestKey.keyFor({ userId: 'u1', amountVnd: 200_000 })).not.toBe(first);
+
+    const beforeReset = requestKey.keyFor({ userId: 'u1', amountVnd: 100_000 });
+    requestKey.reset();
+    expect(requestKey.keyFor({ userId: 'u1', amountVnd: 100_000 })).not.toBe(beforeReset);
   });
 });
