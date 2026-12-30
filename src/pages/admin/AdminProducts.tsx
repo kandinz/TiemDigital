@@ -31,6 +31,7 @@ import {
   PageHeader,
   ROW_BUTTON_CLASS,
   StatCard,
+  Switch,
   useTableSort,
 } from './adminParts.tsx';
 
@@ -79,6 +80,7 @@ interface AdminProduct {
   customerInputPlaceholder: string;
   lowStockThreshold: number;
   stockAvailable: number;
+  orderCount: number;
   offers: AdminOffer[];
 }
 
@@ -135,6 +137,9 @@ export function AdminProducts() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminProduct | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const [offerProduct, setOfferProduct] = useState<AdminProduct | null>(null);
   const [newOffer, setNewOffer] = useState({
@@ -191,6 +196,8 @@ export function AdminProducts() {
     (p) => p.priceVnd - p.costVnd,
     (p) => p.stockAvailable,
     (p) => p.saleStatus,
+    (p) => p.saleStatus !== 'archived',
+    (p) => p.saleStatus === 'out_of_stock',
     null,
   ]);
 
@@ -274,6 +281,56 @@ export function AdminProducts() {
       await refreshBadges();
     } catch (err) {
       showError(err);
+    }
+  };
+
+  const handleUpdateStatus = async (
+    p: AdminProduct,
+    nextStatus: 'active' | 'out_of_stock' | 'archived',
+    toastMessage: string,
+  ) => {
+    const previous = products;
+    setUpdatingStatusId(p.id);
+    setProducts((prev) =>
+      prev.map((item) =>
+        item.id === p.id
+          ? {
+              ...item,
+              saleStatus: nextStatus,
+              pauseReason: nextStatus === 'active' ? null : item.pauseReason,
+              pendingCostVnd: nextStatus === 'active' ? null : item.pendingCostVnd,
+            }
+          : item,
+      ),
+    );
+    try {
+      await apiRequest(`/api/admin/products/${p.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ saleStatus: nextStatus }),
+      });
+      showToast(toastMessage);
+      await refreshBadges();
+    } catch (err) {
+      setProducts(previous);
+      showError(err);
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiRequest(`/api/admin/products/${deleteTarget.id}`, { method: 'DELETE' });
+      showToast(`Đã xóa sản phẩm "${deleteTarget.name}".`);
+      setDeleteTarget(null);
+      await load();
+      await refreshBadges();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -397,7 +454,7 @@ export function AdminProducts() {
       {!loading && !error && filtered.length > 0 && (
         <DataTable
           className="mt-4"
-          minWidth={860}
+          minWidth={1060}
           sort={sorted.sort}
           onSort={sorted.toggle}
           columns={[
@@ -407,6 +464,8 @@ export function AdminProducts() {
             { label: 'Lãi dự kiến', numeric: true },
             { label: 'Kho', numeric: true },
             { label: 'Trạng thái' },
+            { label: 'Hiển thị' },
+            { label: 'Hết hàng' },
             { label: 'Thao tác', hidden: true, sortable: false },
           ]}
         >
@@ -452,6 +511,45 @@ export function AdminProducts() {
                     {SALE_STATUS_LABELS[p.saleStatus] ?? p.saleStatus}
                   </span>
                 </td>
+                <td className="py-3.5 pr-4 text-center">
+                  <Switch
+                    checked={p.saleStatus !== 'archived'}
+                    disabled={updatingStatusId === p.id}
+                    label={p.saleStatus !== 'archived' ? `Ẩn ${p.name}` : `Hiển thị ${p.name}`}
+                    onChange={() =>
+                      void handleUpdateStatus(
+                        p,
+                        p.saleStatus === 'archived' ? 'active' : 'archived',
+                        p.saleStatus === 'archived'
+                          ? `Đã hiển thị "${p.name}" cho khách hàng.`
+                          : `Đã ẩn "${p.name}" khỏi cửa hàng.`,
+                      )
+                    }
+                  />
+                </td>
+                <td className="py-3.5 pr-4 text-center">
+                  <Switch
+                    tone="danger"
+                    checked={p.saleStatus === 'out_of_stock'}
+                    disabled={updatingStatusId === p.id || p.saleStatus === 'archived'}
+                    label={
+                      p.saleStatus === 'archived'
+                        ? 'Sản phẩm đang ẩn khỏi khách hàng'
+                        : p.saleStatus === 'out_of_stock'
+                          ? `Mở bán lại ${p.name}`
+                          : `Đánh dấu hết hàng ${p.name}`
+                    }
+                    onChange={() =>
+                      void handleUpdateStatus(
+                        p,
+                        p.saleStatus === 'out_of_stock' ? 'active' : 'out_of_stock',
+                        p.saleStatus === 'out_of_stock'
+                          ? `Đã chuyển "${p.name}" sang trạng thái Đang bán.`
+                          : `Đã đánh dấu "${p.name}" Hết hàng.`,
+                      )
+                    }
+                  />
+                </td>
                 <td className="whitespace-nowrap py-3.5 text-right">
                   <div className="inline-flex items-center gap-1.5">
                     {(p.saleStatus === 'paused_price_anomaly' || p.saleStatus === 'paused_loss_risk') && (
@@ -475,6 +573,19 @@ export function AdminProducts() {
                     </button>
                     <button type="button" onClick={() => openEdit(p)} className={ROW_BUTTON_CLASS}>
                       <Pencil className="h-3.5 w-3.5" /> Sửa
+                    </button>
+                    <button
+                      type="button"
+                      disabled={p.orderCount > 0}
+                      title={
+                        p.orderCount > 0
+                          ? `Không thể xóa khi đã có ${p.orderCount} đơn hàng; hãy tắt hiển thị để ẩn`
+                          : 'Xóa sản phẩm'
+                      }
+                      onClick={() => setDeleteTarget(p)}
+                      className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:border-red-300 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900/60 dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-500/10"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Xóa
                     </button>
                   </div>
                 </td>
@@ -854,6 +965,46 @@ export function AdminProducts() {
                   </table>
                 </div>
               )}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {deleteTarget && (
+        <Modal title="Xác nhận xóa sản phẩm" onClose={() => setDeleteTarget(null)} size="md">
+          <div className="space-y-4">
+            <p className="text-sm text-zinc-700 dark:text-zinc-300">
+              Bạn có chắc chắn muốn xóa sản phẩm <strong>{deleteTarget.name}</strong>? Hành động này không thể hoàn tác.
+            </p>
+            {(deleteTarget.stockAvailable > 0 || deleteTarget.offers.length > 0) && (
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-200">
+                Lưu ý: Sản phẩm này đang có{' '}
+                {deleteTarget.stockAvailable > 0 && (
+                  <strong>{deleteTarget.stockAvailable} mục kho chưa bán</strong>
+                )}
+                {deleteTarget.stockAvailable > 0 && deleteTarget.offers.length > 0 && ' và '}
+                {deleteTarget.offers.length > 0 && (
+                  <strong>{deleteTarget.offers.length} liên kết NCC</strong>
+                )}
+                ; tất cả sẽ bị xóa theo.
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="btn-danger cursor-pointer px-4 py-2 text-sm"
+              >
+                {deleting ? 'Đang xóa...' : 'Xóa sản phẩm'}
+              </button>
             </div>
           </div>
         </Modal>

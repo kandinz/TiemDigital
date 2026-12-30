@@ -206,6 +206,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   suppliers_bulk_imported: 'Nhập hàng loạt NCC',
   product_created: 'Tạo sản phẩm',
   product_updated: 'Sửa sản phẩm',
+  product_status_updated: 'Đổi trạng thái sản phẩm',
+  product_deleted: 'Xóa sản phẩm',
   product_price_approved: 'Duyệt giá sản phẩm',
   product_auto_paused: 'Tự động tạm dừng SP',
   category_created: 'Tạo danh mục',

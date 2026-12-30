@@ -17,6 +17,12 @@ interface ModalProps {
   dismissOnBackdrop?: boolean;
 }
 
+/** Kiểm tra tọa độ con trỏ có nằm ngoài khung hộp thoại (tức là trên vùng nền mờ) hay không. */
+function isOutsideDialogRect(dialog: HTMLDialogElement, clientX: number, clientY: number): boolean {
+  const rect = dialog.getBoundingClientRect();
+  return clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom;
+}
+
 /** Hộp thoại dùng chung dạng bottom-sheet trên điện thoại và căn giữa trên PC, hỗ trợ sáng/tối. */
 export function Modal({
   title,
@@ -27,6 +33,7 @@ export function Modal({
 }: ModalProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const backdropDownRef = useRef(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -43,8 +50,28 @@ export function Modal({
         e.preventDefault();
         onClose();
       }}
+      onPointerDown={(e) => {
+        backdropDownRef.current =
+          dismissOnBackdrop &&
+          e.target === e.currentTarget &&
+          (e.pointerType !== 'mouse' || e.button === 0) &&
+          isOutsideDialogRect(e.currentTarget, e.clientX, e.clientY);
+      }}
+      onPointerCancel={() => {
+        backdropDownRef.current = false;
+      }}
       onClick={(e) => {
-        if (dismissOnBackdrop && e.target === e.currentTarget) onClose();
+        const startedOnBackdrop = backdropDownRef.current;
+        backdropDownRef.current = false;
+        if (
+          dismissOnBackdrop &&
+          startedOnBackdrop &&
+          e.detail > 0 &&
+          e.target === e.currentTarget &&
+          isOutsideDialogRect(e.currentTarget, e.clientX, e.clientY)
+        ) {
+          onClose();
+        }
       }}
       className={`mt-auto mb-0 max-h-[92dvh] w-full overflow-hidden rounded-t-2xl rounded-b-none border border-b-0 border-zinc-200 bg-white p-0 text-zinc-950 shadow-2xl backdrop:bg-black/55 backdrop:backdrop-blur-[2px] sm:m-auto sm:max-h-[90dvh] sm:w-[calc(100%-2rem)] sm:rounded-2xl sm:border-b dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:backdrop:bg-black/75 ${SIZE_CLASSES[size]}`}
     >

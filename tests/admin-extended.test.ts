@@ -286,4 +286,85 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
       messengerUrl: 'https://m.me/tiemdigital',
     });
   });
+
+  it('toggles product visibility and out-of-stock status, and protects ordered products from deletion', async () => {
+    const outRes = await admin.sendJson('PATCH', '/api/admin/products/prod_canva_pro_upgrade/status', {
+      saleStatus: 'out_of_stock',
+    });
+    expect(outRes.status).toBe(200);
+    const catalogOut = (await (await send(ctx, '/api/catalog/products')).json()) as {
+      products: Array<{ id: string; inStock: boolean; saleStatus: string }>;
+    };
+    const canvaOut = catalogOut.products.find((p) => p.id === 'prod_canva_pro_upgrade');
+    expect(canvaOut).toMatchObject({ saleStatus: 'out_of_stock', inStock: false });
+
+    const hideRes = await admin.sendJson('PATCH', '/api/admin/products/prod_canva_pro_upgrade/status', {
+      saleStatus: 'archived',
+    });
+    expect(hideRes.status).toBe(200);
+    const catalogHidden = (await (await send(ctx, '/api/catalog/products')).json()) as {
+      products: Array<{ id: string }>;
+    };
+    expect(catalogHidden.products.some((p) => p.id === 'prod_canva_pro_upgrade')).toBe(false);
+    expect((await send(ctx, '/api/catalog/products/canva-pro-1-nam-nang-cap-chinh-chu')).status).toBe(404);
+
+    const showRes = await admin.sendJson('PATCH', '/api/admin/products/prod_canva_pro_upgrade/status', {
+      saleStatus: 'active',
+    });
+    expect(showRes.status).toBe(200);
+    const catalogShown = (await (await send(ctx, '/api/catalog/products')).json()) as {
+      products: Array<{ id: string; inStock: boolean }>;
+    };
+    expect(catalogShown.products.find((p) => p.id === 'prod_canva_pro_upgrade')?.inStock).toBe(true);
+
+    const createRes = await admin.sendJson('POST', '/api/admin/products', {
+      categoryId: 'cat_ai',
+      slug: 'temp-delete-product',
+      name: 'Temp Delete Product',
+      fulfillmentMode: 'stock',
+      pricingMode: 'fixed',
+      costVnd: 10000,
+      priceVnd: 20000,
+    });
+    expect(createRes.status).toBe(201);
+    const { id: tempProdId } = (await createRes.json()) as { id: string };
+
+    const offerRes = await admin.sendJson('POST', `/api/admin/products/${tempProdId}/offers`, {
+      supplierId: 'sup_storebat',
+      externalProductId: 'ext_temp_1',
+      priority: 1,
+      costVnd: 10000,
+      isActive: true,
+    });
+    expect(offerRes.status).toBe(201);
+
+    const delOk = await admin.send(`/api/admin/products/${tempProdId}`, { method: 'DELETE' });
+    expect(delOk.status).toBe(200);
+    const deletedRow = await ctx.env.DB.prepare('SELECT id FROM products WHERE id = ?1')
+      .bind(tempProdId)
+      .first();
+    expect(deletedRow).toBeNull();
+
+    await ctx.env.DB.prepare(
+      'INSERT OR REPLACE INTO wallets (user_id, balance_vnd, created_at, updated_at) VALUES (?1, 500000, ?2, ?2)',
+    )
+      .bind('usr_1', Date.now())
+      .run();
+    const customer = new Browser(ctx);
+    await customer.signIn(hub, 'usr_1');
+    const orderRes = await customer.sendJson('POST', '/api/orders', {
+      items: [{ productId: 'prod_canva_pro_upgrade', quantity: 1, customerInputValue: 'buyer@test.com' }],
+      paymentMethod: 'wallet',
+      idempotencyKey: 'del_guard_order_1',
+    });
+    expect(orderRes.status).toBe(201);
+
+    const adminList = (await (await admin.send('/api/admin/products')).json()) as {
+      products: Array<{ id: string; orderCount: number }>;
+    };
+    expect(adminList.products.find((p) => p.id === 'prod_canva_pro_upgrade')?.orderCount).toBeGreaterThanOrEqual(1);
+
+    const delBlocked = await admin.send('/api/admin/products/prod_canva_pro_upgrade', { method: 'DELETE' });
+    expect(delBlocked.status).toBe(409);
+  });
 });

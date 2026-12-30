@@ -11,7 +11,8 @@ adminProductRoutes.get('/', async (c) => {
     c.env.DB.prepare('SELECT * FROM categories ORDER BY sort_order ASC, name ASC').all(),
     c.env.DB.prepare(
       `SELECT p.*, c.name AS category_name,
-              (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available
+              (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available,
+              (SELECT COUNT(*) FROM order_items oi WHERE oi.product_id = p.id) AS order_count
        FROM products p
        JOIN categories c ON c.id = p.category_id
        ORDER BY p.sort_order ASC, p.created_at DESC`,
@@ -78,6 +79,7 @@ adminProductRoutes.get('/', async (c) => {
       customerInputPlaceholder: p.customer_input_placeholder,
       lowStockThreshold: p.low_stock_threshold,
       stockAvailable: p.stock_available,
+      orderCount: Number(p.order_count ?? 0),
       offers: offersByProduct.get(String(p.id)) ?? [],
     })),
   });
@@ -211,6 +213,91 @@ adminProductRoutes.put('/:id', async (c) => {
     entityType: 'product',
     entityId: id,
     metadata: { name: d.name, priceVnd: d.priceVnd, saleStatus: d.saleStatus },
+    nowMs,
+  });
+
+  return c.json({ ok: true });
+});
+
+const productStatusSchema = z.object({
+  saleStatus: z.enum(['active', 'out_of_stock', 'archived']),
+});
+
+adminProductRoutes.patch('/:id/status', async (c) => {
+  const admin = c.get('user')!;
+  const id = c.req.param('id');
+  const raw = await c.req.json();
+  const parsed = productStatusSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid status payload', issues: parsed.error.issues }, 400);
+  }
+
+  const existing = await c.env.DB.prepare(
+    'SELECT id, name, sale_status FROM products WHERE id = ?1',
+  )
+    .bind(id)
+    .first<{ id: string; name: string; sale_status: string }>();
+  if (!existing) {
+    return c.json({ error: 'Product not found' }, 404);
+  }
+
+  const { saleStatus } = parsed.data;
+  const nowMs = Date.now();
+  await c.env.DB.prepare(
+    `UPDATE products
+     SET sale_status = ?1,
+         pause_reason = CASE WHEN ?1 = 'active' THEN NULL ELSE pause_reason END,
+         pending_cost_vnd = CASE WHEN ?1 = 'active' THEN NULL ELSE pending_cost_vnd END,
+         updated_at = ?2
+     WHERE id = ?3`,
+  )
+    .bind(saleStatus, nowMs, id)
+    .run();
+
+  await recordAuditLog(c.env.DB, {
+    actorId: admin.id,
+    actorRole: 'admin',
+    action: 'product_status_updated',
+    entityType: 'product',
+    entityId: id,
+    metadata: { name: existing.name, from: existing.sale_status, to: saleStatus },
+    nowMs,
+  });
+
+  return c.json({ ok: true, saleStatus });
+});
+
+adminProductRoutes.delete('/:id', async (c) => {
+  const admin = c.get('user')!;
+  const id = c.req.param('id');
+  const existing = await c.env.DB.prepare(
+    'SELECT id, name, slug FROM products WHERE id = ?1',
+  )
+    .bind(id)
+    .first<{ id: string; name: string; slug: string }>();
+  if (!existing) {
+    return c.json({ error: 'Product not found' }, 404);
+  }
+
+  const orderCountRow = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS cnt FROM order_items WHERE product_id = ?1',
+  )
+    .bind(id)
+    .first<{ cnt: number }>();
+  if (Number(orderCountRow?.cnt ?? 0) > 0) {
+    return c.json({ error: 'Cannot delete product that already has orders; hide it instead' }, 409);
+  }
+
+  const nowMs = Date.now();
+  await c.env.DB.prepare('DELETE FROM products WHERE id = ?1').bind(id).run();
+
+  await recordAuditLog(c.env.DB, {
+    actorId: admin.id,
+    actorRole: 'admin',
+    action: 'product_deleted',
+    entityType: 'product',
+    entityId: id,
+    metadata: { name: existing.name, slug: existing.slug },
     nowMs,
   });
 

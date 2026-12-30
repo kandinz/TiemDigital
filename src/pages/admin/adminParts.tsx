@@ -59,18 +59,26 @@ export interface DailySeriesPoint {
   profitVnd: number;
 }
 
-/** Nút gạt bật/tắt chuẩn `role="switch"` dùng cho trạng thái nhà cung cấp và cấu hình. */
+/** Nút gạt bật/tắt chuẩn `role="switch"` dùng cho trạng thái sản phẩm, nhà cung cấp và cấu hình. */
 export function Switch({
   checked,
   disabled = false,
   label,
+  tone = 'good',
   onChange,
 }: {
   checked: boolean;
   disabled?: boolean;
   label: string;
+  tone?: 'good' | 'danger' | 'warning';
   onChange: () => void;
 }) {
+  const checkedClass =
+    tone === 'danger'
+      ? 'border-rose-500/40 bg-rose-500'
+      : tone === 'warning'
+        ? 'border-amber-500/40 bg-amber-500'
+        : 'border-emerald-500/40 bg-emerald-500';
   return (
     <button
       type="button"
@@ -81,9 +89,7 @@ export function Switch({
       disabled={disabled}
       onClick={onChange}
       className={`relative inline-flex h-5.5 w-10 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 disabled:cursor-not-allowed disabled:opacity-40 ${
-        checked
-          ? 'border-emerald-500/40 bg-emerald-500'
-          : 'border-zinc-300 bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800'
+        checked ? checkedClass : 'border-zinc-300 bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800'
       }`}
     >
       <span

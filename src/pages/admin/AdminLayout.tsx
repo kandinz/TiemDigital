@@ -40,11 +40,18 @@ function readCollapsed(): boolean {
   }
 }
 
+/** Kiểm tra tọa độ con trỏ có nằm ngoài khung ngăn kéo (tức là trên vùng nền mờ) hay không. */
+function isOutsideDialogRect(dialog: HTMLDialogElement, clientX: number, clientY: number): boolean {
+  const rect = dialog.getBoundingClientRect();
+  return clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom;
+}
+
 /** Khung tổng thể khu quản trị: thanh bên thu gọn trên PC, ngăn kéo + thanh đỉnh + tab đáy trên di động. */
 export function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const { path, navigate } = useRouter();
   const drawerRef = useRef<HTMLDialogElement | null>(null);
+  const drawerBackdropDownRef = useRef(false);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [commandOpen, setCommandOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<AdminBadgeSnapshot | undefined>(undefined);
@@ -226,7 +233,27 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
         <dialog
           ref={drawerRef}
           aria-label="Menu quản trị"
-          onClick={(e) => e.target === e.currentTarget && closeDrawer()}
+          onPointerDown={(e) => {
+            drawerBackdropDownRef.current =
+              e.target === e.currentTarget &&
+              (e.pointerType !== 'mouse' || e.button === 0) &&
+              isOutsideDialogRect(e.currentTarget, e.clientX, e.clientY);
+          }}
+          onPointerCancel={() => {
+            drawerBackdropDownRef.current = false;
+          }}
+          onClick={(e) => {
+            const startedOnBackdrop = drawerBackdropDownRef.current;
+            drawerBackdropDownRef.current = false;
+            if (
+              startedOnBackdrop &&
+              e.detail > 0 &&
+              e.target === e.currentTarget &&
+              isOutsideDialogRect(e.currentTarget, e.clientX, e.clientY)
+            ) {
+              closeDrawer();
+            }
+          }}
           className="m-0 h-dvh max-h-none w-72 max-w-[85vw] border-r border-zinc-200 bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-zinc-950 shadow-2xl backdrop:bg-black/60 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:backdrop:bg-black/75"
         >
           <AdminSidebar
