@@ -1,0 +1,16 @@
+# Tiệm Digital — Project Rules
+
+- **Phạm vi dự án:** Đây là dự án cá nhân (`TiemDigital`). KHÔNG tạo task trên Azure DevOps (ADO) và KHÔNG ghi vào `Log Tasks Daily.md`.
+
+## Tự động Push code lên Git sau khi code xong
+
+Sau mỗi tác vụ có thay đổi code, tài liệu hoặc cấu hình trong dự án này:
+
+1. **Kiểm tra trước khi push:** Sau khi hoàn tất toàn bộ thay đổi code, chạy `npm run typecheck && npm test && npm run build`.
+2. **Chỉ push khi pass:** CHỈ commit và push khi cả 3 bước (`typecheck`, `test`, `build`) đều chạy thành công (exit code `0`). Nếu có lỗi, dừng lại, báo lỗi (hoặc sửa rồi kiểm tra lại nếu còn trong phạm vi task) và tuyệt đối KHÔNG push code lỗi.
+3. **Kiểm tra an toàn file staged:** Chạy `git status --short` trước khi commit để đảm bảo KHÔNG stage nhầm file bí mật hoặc file tạm (`.env`, `.dev.vars`, `apps/backend/.env`, `dist/`, `node_modules/`, ảnh chụp màn hình...).
+4. **Commit & Push:** Tạo commit rõ nghĩa theo chuẩn Conventional Commits (`feat(...)`, `fix(...)`, `chore(...)`, `refactor(...)`, `docs(...)`...) rồi chạy `git push origin <current-branch>`. Tuyệt đối KHÔNG dùng `--force` trừ khi người dùng yêu cầu rõ ràng.
+5. **Báo cáo:** Sau khi push xong, thông báo ngắn gọn tên branch, commit hash và tóm tắt thay đổi đã đẩy.
+6. **Ngoại lệ:**
+   - Bỏ qua commit/push với các yêu cầu chỉ đọc (hỏi đáp, phân tích, review code) hoặc khi người dùng yêu cầu rõ ràng chưa push.
+   - Nếu `git push` bị từ chối bởi remote (conflict, divergence, lỗi xác thực, branch protection), dừng lại ngay và báo nguyên văn lỗi cho người dùng — KHÔNG tự ý force-push.
