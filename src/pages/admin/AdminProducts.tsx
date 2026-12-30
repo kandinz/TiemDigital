@@ -720,14 +720,19 @@ export function AdminProducts() {
     setSyncingOffersId(productId);
     try {
       const res = await apiRequest<{
-        updatedProducts: number;
-        pausedProducts: number;
+        updated: boolean;
+        paused: boolean;
+        restocked: boolean;
+        checkedOffers: number;
+        availableOffers: number;
+        saleStatus: string;
       }>(`/api/admin/products/${productId}/sync-offers`, { method: 'POST' });
-      showToast(
-        res.pausedProducts > 0
-          ? 'Đã kiểm tra tồn NCC: sản phẩm đã chuyển sang tạm dừng/hết hàng.'
-          : 'Đã cập nhật tồn kho & giá vốn từ NCC.',
-      );
+      const msg = res.restocked
+        ? `Đã kiểm tra ${res.checkedOffers} nguồn NCC: sản phẩm đã có hàng lại (${res.availableOffers} nguồn sẵn sàng) và mở bán lại.`
+        : res.paused || res.saleStatus === 'out_of_stock'
+          ? `Đã kiểm tra ${res.checkedOffers} nguồn NCC: sản phẩm hiện đang tạm dừng / hết hàng (${res.availableOffers}/${res.checkedOffers} nguồn còn hàng).`
+          : `Đã cập nhật tồn kho & giá vốn từ ${res.checkedOffers} nguồn NCC (${res.availableOffers} nguồn còn hàng).`;
+      showToast(msg);
       await load();
       await refreshBadges();
     } catch (err) {
