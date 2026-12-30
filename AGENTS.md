@@ -10,7 +10,8 @@ Sau mỗi tác vụ có thay đổi code, tài liệu hoặc cấu hình trong d
 2. **Chỉ push khi pass:** CHỈ commit và push khi cả 3 bước (`typecheck`, `test`, `build`) đều chạy thành công (exit code `0`). Nếu có lỗi, dừng lại, báo lỗi (hoặc sửa rồi kiểm tra lại nếu còn trong phạm vi task) và tuyệt đối KHÔNG push code lỗi.
 3. **Kiểm tra an toàn file staged:** Chạy `git status --short` trước khi commit để đảm bảo KHÔNG stage nhầm file bí mật hoặc file tạm (`.env`, `.dev.vars`, `apps/backend/.env`, `dist/`, `node_modules/`, ảnh chụp màn hình...).
 4. **Commit & Push:** Tạo commit rõ nghĩa theo chuẩn Conventional Commits (`feat(...)`, `fix(...)`, `chore(...)`, `refactor(...)`, `docs(...)`...) rồi chạy `git push origin <current-branch>`. Tuyệt đối KHÔNG dùng `--force` trừ khi người dùng yêu cầu rõ ràng.
-5. **Báo cáo:** Sau khi push xong, thông báo ngắn gọn tên branch, commit hash và tóm tắt thay đổi đã đẩy.
-6. **Ngoại lệ:**
-   - Bỏ qua commit/push với các yêu cầu chỉ đọc (hỏi đáp, phân tích, review code) hoặc khi người dùng yêu cầu rõ ràng chưa push.
+5. **Tự động deploy Worker khi sửa backend:** Nếu tác vụ có chỉnh sửa code backend Worker (`workers/**` hoặc `wrangler.worker.jsonc`), sau khi `git push` thành công, chạy thêm `npm run deploy -- --env=production` để đồng bộ Worker `tiemdigital-v2-production` với Cloudflare Pages (trừ khi người dùng yêu cầu rõ chưa deploy).
+6. **Báo cáo:** Sau khi push (và deploy nếu có) xong, thông báo ngắn gọn tên branch, commit hash, trạng thái deploy Worker và tóm tắt thay đổi.
+7. **Ngoại lệ:**
+   - Bỏ qua commit/push/deploy với các yêu cầu chỉ đọc (hỏi đáp, phân tích, review code) hoặc khi người dùng yêu cầu rõ ràng chưa push/deploy.
    - Nếu `git push` bị từ chối bởi remote (conflict, divergence, lỗi xác thực, branch protection), dừng lại ngay và báo nguyên văn lỗi cho người dùng — KHÔNG tự ý force-push.
