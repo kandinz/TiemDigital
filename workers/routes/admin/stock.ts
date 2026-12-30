@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../../types.ts';
-import { encryptSecret } from '../../lib/crypto.ts';
+import { decryptSecret, encryptSecret } from '../../lib/crypto.ts';
 import { createId } from '../../lib/ids.ts';
 import { recordAuditLog } from '../../services/audit.ts';
 
@@ -60,6 +60,13 @@ adminStockRoutes.post('/import', async (c) => {
     return c.json({ error: 'Maximum 500 lines per import batch' }, 400);
   }
 
+  const product = await c.env.DB.prepare('SELECT id FROM products WHERE id = ?1')
+    .bind(parsed.data.productId)
+    .first();
+  if (!product) {
+    return c.json({ error: 'Product not found' }, 404);
+  }
+
   const nowMs = Date.now();
   for (const line of lines) {
     const encrypted = await encryptSecret(line, c.env.DELIVERY_KEY);
@@ -82,4 +89,190 @@ adminStockRoutes.post('/import', async (c) => {
   });
 
   return c.json({ ok: true, importedCount: lines.length }, 201);
+});
+
+const STOCK_ITEM_STATUSES = ['available', 'reserved', 'sold', 'defective'] as const;
+/** Nội dung được mã hóa nên tìm kiếm phải giải mã từng món; giới hạn số món quét mỗi lần. */
+const SEARCH_SCAN_LIMIT = 1000;
+
+const listItemsSchema = z.object({
+  productId: z.string().optional(),
+  status: z.enum(STOCK_ITEM_STATUSES).optional(),
+  q: z.string().max(200).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+interface StockItemRow {
+  id: string;
+  product_id: string;
+  product_name: string;
+  payload_encrypted: string;
+  cost_vnd: number;
+  status: (typeof STOCK_ITEM_STATUSES)[number];
+  created_at: number;
+  sold_at: number | null;
+  order_code: string | null;
+}
+
+/** Danh sách từng món trong kho (đã giải mã) cho quản trị viên, lọc theo sản phẩm, trạng thái và nội dung. */
+adminStockRoutes.get('/items', async (c) => {
+  const parsed = listItemsSchema.safeParse({
+    productId: c.req.query('productId') || undefined,
+    status: c.req.query('status') || undefined,
+    q: c.req.query('q')?.trim() || undefined,
+    page: c.req.query('page') || undefined,
+    pageSize: c.req.query('pageSize') || undefined,
+  });
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid stock item filters' }, 400);
+  }
+  const { productId, status, q, page, pageSize } = parsed.data;
+  const offset = (page - 1) * pageSize;
+  const filters = [productId ?? null, status ?? null] as const;
+
+  const [countRow, rows] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM stock_items s
+       WHERE (?1 IS NULL OR s.product_id = ?1) AND (?2 IS NULL OR s.status = ?2)`,
+    )
+      .bind(...filters)
+      .first<{ cnt: number }>(),
+    c.env.DB.prepare(
+      `SELECT s.id, s.product_id, p.name AS product_name, s.payload_encrypted, s.cost_vnd, s.status,
+              s.created_at, s.sold_at, o.order_code
+       FROM stock_items s
+       JOIN products p ON p.id = s.product_id
+       LEFT JOIN order_items oi ON oi.id = s.order_item_id
+       LEFT JOIN orders o ON o.id = oi.order_id
+       WHERE (?1 IS NULL OR s.product_id = ?1) AND (?2 IS NULL OR s.status = ?2)
+       ORDER BY s.created_at DESC, s.rowid DESC
+       LIMIT ?3 OFFSET ?4`,
+    )
+      .bind(...filters, q ? SEARCH_SCAN_LIMIT : pageSize, q ? 0 : offset)
+      .all<StockItemRow>(),
+  ]);
+
+  const decrypted = await Promise.all(
+    rows.results.map(async (row) => {
+      let payload: string | null = null;
+      try {
+        payload = await decryptSecret(row.payload_encrypted, c.env.DELIVERY_KEY);
+      } catch {
+        // Món hỏng dữ liệu vẫn hiển thị để quản trị viên sửa hoặc xóa.
+      }
+      return {
+        id: row.id,
+        productId: row.product_id,
+        productName: row.product_name,
+        payload,
+        costVnd: row.cost_vnd,
+        status: row.status,
+        createdAt: row.created_at,
+        soldAt: row.sold_at,
+        orderCode: row.order_code,
+      };
+    }),
+  );
+
+  const filteredTotal = countRow?.cnt ?? 0;
+  const needle = q?.toLowerCase();
+  const matched = needle
+    ? decrypted.filter((item) => item.payload?.toLowerCase().includes(needle))
+    : decrypted;
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({
+    items: needle ? matched.slice(offset, offset + pageSize) : matched,
+    total: needle ? matched.length : filteredTotal,
+    page,
+    pageSize,
+    searchTruncated: Boolean(needle) && filteredTotal > SEARCH_SCAN_LIMIT,
+  });
+});
+
+const updateItemSchema = z
+  .object({
+    payload: z.string().trim().min(1).max(5000).optional(),
+    costVnd: z.number().int().min(0).optional(),
+    status: z.enum(['available', 'defective']).optional(),
+  })
+  .refine((data) => Object.values(data).some((value) => value !== undefined));
+
+/** Sửa một món chưa bán; món đã bán hoặc đang giữ chỗ bị khóa để khớp với đơn hàng. */
+adminStockRoutes.patch('/items/:id', async (c) => {
+  const admin = c.get('user')!;
+  const id = c.req.param('id');
+  const parsed = updateItemSchema.safeParse(await c.req.json());
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid stock item data' }, 400);
+  }
+  const { payload, costVnd, status } = parsed.data;
+  const encrypted = payload ? await encryptSecret(payload, c.env.DELIVERY_KEY) : null;
+
+  const updated = await c.env.DB.prepare(
+    `UPDATE stock_items
+     SET payload_encrypted = COALESCE(?1, payload_encrypted),
+         cost_vnd = COALESCE(?2, cost_vnd),
+         status = COALESCE(?3, status)
+     WHERE id = ?4 AND status IN ('available', 'defective')
+     RETURNING product_id`,
+  )
+    .bind(encrypted, costVnd ?? null, status ?? null, id)
+    .first<{ product_id: string }>();
+
+  if (!updated) {
+    const exists = await c.env.DB.prepare('SELECT id FROM stock_items WHERE id = ?1').bind(id).first();
+    return exists
+      ? c.json({ error: 'Item này đã bán hoặc đang giữ chỗ nên không thể sửa' }, 409)
+      : c.json({ error: 'Stock item not found' }, 404);
+  }
+
+  await recordAuditLog(c.env.DB, {
+    actorId: admin.id,
+    actorRole: 'admin',
+    action: 'stock_item_updated',
+    entityType: 'stock_item',
+    entityId: id,
+    metadata: { productId: updated.product_id, payloadChanged: Boolean(payload), costVnd, status },
+  });
+  return c.json({ ok: true });
+});
+
+const bulkItemsSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(100),
+  action: z.enum(['delete', 'mark_available', 'mark_defective']),
+});
+
+/** Xóa hoặc đổi trạng thái nhiều món cùng lúc; tự bỏ qua món đã bán hoặc đang giữ chỗ. */
+adminStockRoutes.post('/items/bulk', async (c) => {
+  const admin = c.get('user')!;
+  const parsed = bulkItemsSchema.safeParse(await c.req.json());
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid bulk stock request' }, 400);
+  }
+  const { action } = parsed.data;
+  const ids = [...new Set(parsed.data.ids)];
+  const where = `WHERE id IN (SELECT value FROM json_each(?1)) AND status IN ('available', 'defective') RETURNING id`;
+  const statement =
+    action === 'delete'
+      ? c.env.DB.prepare(`DELETE FROM stock_items ${where}`).bind(JSON.stringify(ids))
+      : c.env.DB.prepare(`UPDATE stock_items SET status = ?2 ${where}`).bind(
+          JSON.stringify(ids),
+          action === 'mark_available' ? 'available' : 'defective',
+        );
+  const affectedIds = (await statement.all<{ id: string }>()).results.map((row) => row.id);
+
+  if (affectedIds.length > 0) {
+    await recordAuditLog(c.env.DB, {
+      actorId: admin.id,
+      actorRole: 'admin',
+      severity: action === 'delete' ? 'warn' : 'info',
+      action: action === 'delete' ? 'stock_items_deleted' : 'stock_items_status_updated',
+      entityType: 'stock_item',
+      entityId: affectedIds.length === 1 ? affectedIds[0] : null,
+      metadata: { action, count: affectedIds.length, ids: affectedIds },
+    });
+  }
+  return c.json({ ok: true, affected: affectedIds.length, skipped: ids.length - affectedIds.length });
 });

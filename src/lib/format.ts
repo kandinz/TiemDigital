@@ -178,6 +178,13 @@ export const SALE_STATUS_STYLES: Record<string, string> = {
     'bg-zinc-500/10 text-zinc-500 border-zinc-500/20 dark:bg-zinc-500/15 dark:text-zinc-400 dark:border-zinc-500/25',
 };
 
+export const STOCK_ITEM_STATUS_LABELS: Record<string, string> = {
+  available: 'Còn sẵn',
+  reserved: 'Đang giữ chỗ',
+  sold: 'Đã bán',
+  defective: 'Lỗi',
+};
+
 export const SUPPLIER_CAPABILITY_LABELS: Record<string, string> = {
   key_and_lookup: 'Khóa + Tra cứu đơn',
   key_no_lookup: 'Có khóa chống trùng',
@@ -241,6 +248,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   category_reordered: 'Sắp xếp thứ tự danh mục',
   category_deleted: 'Xóa danh mục',
   stock_imported: 'Nhập kho mã hóa',
+  stock_item_updated: 'Sửa item trong kho',
+  stock_items_deleted: 'Xóa item trong kho',
+  stock_items_status_updated: 'Đổi trạng thái item kho',
   order_manual_delivered: 'Giao tay đơn hàng',
   system_settings_updated: 'Cập nhật cấu hình hệ thống',
   telegram_alert_tested: 'Kiểm tra bot Telegram',

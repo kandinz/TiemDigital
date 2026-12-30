@@ -19,6 +19,7 @@ import {
   formatRelativeTime,
   formatVnd,
 } from '../../lib/format.ts';
+import { compareCatalogItems, isCatalogItemInStock } from '../../lib/supplierCatalog.ts';
 import { ROW_BUTTON_CLASS } from './adminParts.tsx';
 
 export interface SupplierLiteOption {
@@ -210,9 +211,9 @@ export function SupplierOfferLinker({
 
   const filteredItems = useMemo(() => {
     const q = normalizeText(search.trim());
-    return catalog.items.filter((item) => {
+    const matched = catalog.items.filter((item) => {
       if (supplierFilter !== 'ALL' && item.supplierId !== supplierFilter) return false;
-      if (inStockOnly && (!item.available || item.stockCount === 0)) return false;
+      if (inStockOnly && !isCatalogItemInStock(item)) return false;
       if (q) {
         const hay = normalizeText(
           `${item.name} ${item.externalProductId} ${item.supplierName} ${item.supplierCode}`,
@@ -221,6 +222,7 @@ export function SupplierOfferLinker({
       }
       return true;
     });
+    return matched.sort(compareCatalogItems);
   }, [catalog.items, supplierFilter, inStockOnly, search]);
 
   const handleLinkPrimary = (item: AggregatedCatalogItem) => {
@@ -467,7 +469,7 @@ export function SupplierOfferLinker({
               <strong className="font-mono-num">
                 {catalog.succeededSuppliers}/{catalog.totalSuppliers}
               </strong>{' '}
-              NCC
+              NCC · Còn hàng, giá rẻ nhất xếp trước
               {catalog.usdVndRate > 0 && ` · Tỷ giá: 1 USD ≈ ${formatVnd(catalog.usdVndRate)}`}
             </span>
             {catalog.failedSuppliers.length > 0 && (
@@ -542,7 +544,7 @@ export function SupplierOfferLinker({
                     <tr
                       key={key}
                       className={`hover:bg-zinc-50 dark:hover:bg-white/[0.03] ${
-                        !item.available || item.stockCount === 0 ? 'opacity-65' : ''
+                        isCatalogItemInStock(item) ? '' : 'opacity-65'
                       }`}
                     >
                       <td className="whitespace-nowrap px-3 py-2">
