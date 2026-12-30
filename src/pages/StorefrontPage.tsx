@@ -26,7 +26,19 @@ interface Category {
   slug: string;
   name: string;
   description: string;
+  logoUrl?: string;
   sortOrder?: number;
+}
+
+interface ProductVariantSummary {
+  id: string;
+  name: string;
+  priceVnd: number;
+  warrantyType: string;
+  warrantyDuration: number;
+  warrantyTerms: string;
+  isDefault: boolean;
+  sortOrder: number;
 }
 
 interface ProductSummary {
@@ -36,18 +48,21 @@ interface ProductSummary {
   slug: string;
   name: string;
   shortDescription: string;
+  logoUrl?: string;
   fulfillmentMode: string;
   priceVnd: number;
   saleStatus: string;
   warrantyType: string;
   warrantyDuration: number;
   inStock: boolean;
+  variants?: ProductVariantSummary[];
 }
 
 interface ProductGroup {
   slug: string;
   name: string;
   description: string;
+  logoUrl?: string;
   products: ProductSummary[];
 }
 
@@ -173,11 +188,17 @@ export function StorefrontPage() {
         return haystack.includes(query);
       });
     }
+    const getEffectiveMinPrice = (product: ProductSummary): number => {
+      if (product.variants && product.variants.length > 0) {
+        return Math.min(...product.variants.map((v) => v.priceVnd));
+      }
+      return product.priceVnd;
+    };
     if (sortBy === 'price_asc') {
-      return [...list].sort((a, b) => a.priceVnd - b.priceVnd);
+      return [...list].sort((a, b) => getEffectiveMinPrice(a) - getEffectiveMinPrice(b));
     }
     if (sortBy === 'price_desc') {
-      return [...list].sort((a, b) => b.priceVnd - a.priceVnd);
+      return [...list].sort((a, b) => getEffectiveMinPrice(b) - getEffectiveMinPrice(a));
     }
     return list;
   }, [allProducts, selectedCategory, searchText, sortBy]);
@@ -199,6 +220,7 @@ export function StorefrontPage() {
           slug: cat.slug,
           name: cat.name,
           description: cat.description,
+          logoUrl: cat.logoUrl,
           products: items,
         });
         seen.add(cat.slug);
@@ -256,6 +278,11 @@ export function StorefrontPage() {
 
   const renderProductCard = (product: ProductSummary) => {
     const inStock = product.inStock;
+    const variants = product.variants ?? [];
+    const hasVariants = variants.length > 0;
+    const minPrice = hasVariants ? Math.min(...variants.map((v) => v.priceVnd)) : product.priceVnd;
+    const maxPrice = hasVariants ? Math.max(...variants.map((v) => v.priceVnd)) : product.priceVnd;
+    const isPriceRange = hasVariants && maxPrice > minPrice;
     return (
       <Link
         key={product.id}
@@ -279,13 +306,22 @@ export function StorefrontPage() {
             </span>
           </div>
 
-          <div className="space-y-1.5">
-            <h2 className="text-base font-semibold leading-snug text-zinc-950 transition-colors group-hover:text-cyan-700 dark:text-zinc-50 dark:group-hover:text-cyan-300">
-              {product.name}
-            </h2>
-            <p className="line-clamp-2 text-sm text-zinc-600 dark:text-zinc-400">
-              {product.shortDescription}
-            </p>
+          <div className="flex items-start gap-3">
+            {product.logoUrl && (
+              <img
+                src={product.logoUrl}
+                alt={product.name}
+                className="h-11 w-11 shrink-0 rounded-xl border border-zinc-200/80 bg-white object-cover dark:border-zinc-800 dark:bg-zinc-900"
+              />
+            )}
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <h2 className="text-base font-semibold leading-snug text-zinc-950 transition-colors group-hover:text-cyan-700 dark:text-zinc-50 dark:group-hover:text-cyan-300">
+                {product.name}
+              </h2>
+              <p className="line-clamp-2 text-sm text-zinc-600 dark:text-zinc-400">
+                {product.shortDescription}
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
@@ -293,14 +329,21 @@ export function StorefrontPage() {
               <ShieldCheck className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
               {formatWarrantySummary(product.warrantyType, product.warrantyDuration)}
             </span>
+            {hasVariants && (
+              <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300">
+                {variants.length} gói
+              </span>
+            )}
           </div>
         </div>
 
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-zinc-200/70 pt-3.5 sm:mt-5 sm:pt-4 dark:border-zinc-800/80">
           <div>
-            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Giá bán</div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {isPriceRange ? 'Giá từ' : 'Giá bán'}
+            </div>
             <div className="font-price text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-              {formatVnd(product.priceVnd)}
+              {formatVnd(minPrice)}
             </div>
           </div>
           <span className="inline-flex h-10 items-center gap-1 rounded-xl bg-cyan-500/10 px-3.5 text-xs font-semibold text-cyan-700 transition-colors group-hover:bg-cyan-600 group-hover:text-white sm:h-9 sm:px-3 dark:bg-cyan-400/10 dark:text-cyan-300 dark:group-hover:bg-cyan-400 dark:group-hover:text-zinc-950">
@@ -394,9 +437,17 @@ export function StorefrontPage() {
                     : 'border-zinc-200/90 bg-white hover:border-zinc-300 hover:bg-zinc-50/80 dark:border-zinc-800 dark:bg-zinc-900/75 dark:hover:border-zinc-700'
                 }`}
               >
-                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tintClass}`}>
-                  <Icon className="h-4.5 w-4.5" />
-                </span>
+                {cat.logoUrl ? (
+                  <img
+                    src={cat.logoUrl}
+                    alt={cat.name}
+                    className="h-9 w-9 shrink-0 rounded-xl border border-zinc-200/80 bg-white object-cover dark:border-zinc-700/80 dark:bg-zinc-900"
+                  />
+                ) : (
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tintClass}`}>
+                    <Icon className="h-4.5 w-4.5" />
+                  </span>
+                )}
                 <span className="min-w-0 flex-1">
                   <span className="line-clamp-2 block text-xs font-semibold leading-snug text-zinc-950 sm:text-[13px] dark:text-zinc-50">
                     {cat.name}
@@ -511,9 +562,17 @@ export function StorefrontPage() {
                   onClick={() => toggleCategoryGroup(group.slug)}
                   className="flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-zinc-200/90 bg-white px-3.5 py-3 text-left transition-colors hover:border-cyan-500/40 hover:bg-zinc-50/80 sm:px-4 dark:border-zinc-800 dark:bg-zinc-900/80 dark:hover:border-cyan-400/35 dark:hover:bg-zinc-900"
                 >
-                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tintClass}`}>
-                    <Icon className="h-4.5 w-4.5" />
-                  </span>
+                  {group.logoUrl ? (
+                    <img
+                      src={group.logoUrl}
+                      alt={group.name}
+                      className="h-9 w-9 shrink-0 rounded-xl border border-zinc-200/80 bg-white object-cover dark:border-zinc-700/80 dark:bg-zinc-900"
+                    />
+                  ) : (
+                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tintClass}`}>
+                      <Icon className="h-4.5 w-4.5" />
+                    </span>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-sm font-semibold text-zinc-950 sm:text-base dark:text-zinc-50">

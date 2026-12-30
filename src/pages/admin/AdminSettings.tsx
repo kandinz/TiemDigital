@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
+import { BellRing, Bot, RefreshCw, Save, Send, Unplug } from 'lucide-react';
 import { apiRequest } from '../../lib/api.ts';
 import { showError, showToast } from '../../lib/toast.ts';
-import { ADMIN_CARD_CLASS, LoadError, Loading, PageHeader } from './adminParts.tsx';
+import { ADMIN_CARD_CLASS, LoadError, Loading, PageHeader, ROW_BUTTON_CLASS, Switch } from './adminParts.tsx';
 
 interface SystemSettingsPayload {
   defaultMarginPct: number;
@@ -13,24 +13,49 @@ interface SystemSettingsPayload {
   supportZaloUrl: string;
   supportTelegramUrl: string;
   supportMessengerUrl: string;
+  telegramAlertsEnabled: boolean;
+  telegramChatId: string;
+  telegramHasBotToken: boolean;
+  telegramBotUsername: string;
+  telegramTokenSource: 'db' | 'env' | 'none';
 }
 
-/** Trang cài đặt hệ thống: tỷ giá quy đổi NCC (USD/IDR -> VNĐ), biên lãi mặc định, hạn mức nạp ví và kênh hỗ trợ. */
+interface DetectedChat {
+  id: string;
+  type: string;
+  title: string;
+}
+
+/** Trang cài đặt hệ thống: tỷ giá quy đổi NCC, biên lãi, hạn mức nạp ví, kênh hỗ trợ và bot Telegram cảnh báo. */
 export function AdminSettings() {
   const [form, setForm] = useState<SystemSettingsPayload | null>(null);
+  const [telegramBotTokenInput, setTelegramBotTokenInput] = useState('');
+  const [clearTelegramToken, setClearTelegramToken] = useState(false);
+  const [detectedChats, setDetectedChats] = useState<DetectedChat[]>([]);
+  const [detectingChats, setDetectingChats] = useState(false);
+  const [testingTelegram, setTestingTelegram] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const applyServerSettings = (settings: SystemSettingsPayload) => {
+    setForm({
+      ...settings,
+      supportZaloUrl: settings.supportZaloUrl ?? '',
+      supportTelegramUrl: settings.supportTelegramUrl ?? '',
+      supportMessengerUrl: settings.supportMessengerUrl ?? '',
+      telegramAlertsEnabled: settings.telegramAlertsEnabled !== false,
+      telegramChatId: settings.telegramChatId ?? '',
+      telegramHasBotToken: Boolean(settings.telegramHasBotToken),
+      telegramBotUsername: settings.telegramBotUsername ?? '',
+      telegramTokenSource: settings.telegramTokenSource ?? 'none',
+    });
+  };
 
   const load = async () => {
     setError(null);
     try {
       const res = await apiRequest<{ settings: SystemSettingsPayload }>('/api/admin/settings');
-      setForm({
-        ...res.settings,
-        supportZaloUrl: res.settings.supportZaloUrl ?? '',
-        supportTelegramUrl: res.settings.supportTelegramUrl ?? '',
-        supportMessengerUrl: res.settings.supportMessengerUrl ?? '',
-      });
+      applyServerSettings(res.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không tải được cấu hình hệ thống');
     }
@@ -47,11 +72,26 @@ export function AdminSettings() {
     try {
       const res = await apiRequest<{ settings: SystemSettingsPayload }>('/api/admin/settings', {
         method: 'PUT',
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          defaultMarginPct: form.defaultMarginPct,
+          usdVndRate: form.usdVndRate,
+          idrVndRate: form.idrVndRate,
+          minTopupVnd: form.minTopupVnd,
+          maxTopupVnd: form.maxTopupVnd,
+          supportZaloUrl: form.supportZaloUrl,
+          supportTelegramUrl: form.supportTelegramUrl,
+          supportMessengerUrl: form.supportMessengerUrl,
+          telegramAlertsEnabled: form.telegramAlertsEnabled,
+          telegramChatId: form.telegramChatId,
+          ...(telegramBotTokenInput.trim() ? { telegramBotToken: telegramBotTokenInput.trim() } : {}),
+          ...(clearTelegramToken ? { clearTelegramBotToken: true } : {}),
+        }),
       });
       if (res?.settings) {
-        setForm(res.settings);
+        applyServerSettings(res.settings);
       }
+      setTelegramBotTokenInput('');
+      setClearTelegramToken(false);
       showToast('Đã lưu cấu hình hệ thống.');
     } catch (err) {
       showError(err);
@@ -60,18 +100,246 @@ export function AdminSettings() {
     }
   };
 
+  const handleDetectChats = async () => {
+    setDetectingChats(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; botUsername: string; chats: DetectedChat[] }>(
+        '/api/admin/settings/telegram/detect-chat',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...(telegramBotTokenInput.trim() ? { botToken: telegramBotTokenInput.trim() } : {}),
+          }),
+        },
+      );
+      setDetectedChats(res.chats);
+      if (res.botUsername && form) {
+        setForm({ ...form, telegramBotUsername: res.botUsername });
+      }
+      if (res.chats.length === 0) {
+        showToast('Chưa thấy tin nhắn nào gửi tới bot. Hãy mở bot và bấm /start rồi thử lại.', 'info');
+      } else {
+        showToast(`Tìm thấy ${res.chats.length} cuộc trò chuyện. Bấm để chọn Chat ID.`, 'info');
+      }
+    } catch (err) {
+      showError(err);
+    } finally {
+      setDetectingChats(false);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    if (!form) return;
+    setTestingTelegram(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; botUsername: string }>(
+        '/api/admin/settings/telegram/test',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...(telegramBotTokenInput.trim() ? { botToken: telegramBotTokenInput.trim() } : {}),
+            ...(form.telegramChatId.trim() ? { chatId: form.telegramChatId.trim() } : {}),
+          }),
+        },
+      );
+      if (res.botUsername) {
+        setForm((prev) => (prev ? { ...prev, telegramBotUsername: res.botUsername } : prev));
+      }
+      showToast('Đã gửi tin kiểm tra thành công tới Telegram!');
+    } catch (err) {
+      showError(err);
+    } finally {
+      setTestingTelegram(false);
+    }
+  };
+
+  const effectiveConnected =
+    Boolean(form) && !clearTelegramToken && form!.telegramHasBotToken && Boolean(form!.telegramChatId.trim());
+
   return (
     <>
       <PageHeader
         title="Cài đặt hệ thống"
-        description="Quản lý tỷ giá quy đổi nhà cung cấp, biên lợi nhuận mặc định, hạn mức nạp ví và kênh hỗ trợ."
+        description="Quản lý tỷ giá quy đổi nhà cung cấp, biên lợi nhuận mặc định, hạn mức nạp ví, kênh hỗ trợ và bot Telegram cảnh báo."
       />
 
       {error && <LoadError message={error} onRetry={() => void load()} />}
       {!form && !error && <Loading />}
 
       {form && (
-        <form onSubmit={handleSave} className="mt-5 max-w-2xl space-y-5">
+        <form onSubmit={handleSave} className="mt-5 max-w-3xl space-y-5">
+          <section className={`${ADMIN_CARD_CLASS} space-y-4 p-5 sm:p-6`}>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/12 text-cyan-600 dark:bg-cyan-400/15 dark:text-cyan-300">
+                  <Bot className="h-5 w-5" />
+                </span>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                      Bot Telegram cảnh báo quản trị
+                    </h2>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                        !form.telegramAlertsEnabled
+                          ? 'border-zinc-300 bg-zinc-100 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                          : effectiveConnected
+                            ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/15 dark:text-emerald-300'
+                            : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/15 dark:text-amber-300'
+                      }`}
+                    >
+                      {!form.telegramAlertsEnabled
+                        ? 'Đang tắt'
+                        : effectiveConnected
+                          ? form.telegramBotUsername
+                            ? `Đã kết nối (@${form.telegramBotUsername})`
+                            : 'Đã kết nối'
+                          : 'Chưa cấu hình'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Token được mã hóa AES-256-GCM trước khi lưu vào D1 và không bao giờ hiển thị lại.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+                <span>Bật cảnh báo</span>
+                <Switch
+                  checked={form.telegramAlertsEnabled}
+                  label="Bật/tắt cảnh báo Telegram"
+                  onChange={() =>
+                    setForm({ ...form, telegramAlertsEnabled: !form.telegramAlertsEnabled })
+                  }
+                />
+              </div>
+            </div>
+
+            <ol className="space-y-1 rounded-xl border border-cyan-500/20 bg-cyan-500/[0.05] px-4 py-3 text-xs leading-relaxed text-zinc-700 dark:border-cyan-400/20 dark:bg-cyan-400/[0.06] dark:text-zinc-300">
+              <li>1. Mở <strong>@BotFather</strong> trên Telegram → gửi <code>/newbot</code> để tạo bot và lấy Bot Token.</li>
+              <li>2. Mở bot vừa tạo (hoặc thêm bot vào nhóm admin) và nhắn <code>/start</code>.</li>
+              <li>3. Dán Bot Token bên dưới → bấm <strong>Lấy Chat ID tự động</strong> → bấm <strong>Gửi tin kiểm tra</strong> rồi nhấn <strong>Lưu cài đặt</strong>.</li>
+            </ol>
+
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-500">
+                  Bot Token{' '}
+                  {form.telegramHasBotToken && !clearTelegramToken && (
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      (đã lưu {form.telegramTokenSource === 'env' ? 'từ biến môi trường' : 'mã hóa'})
+                    </span>
+                  )}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={telegramBotTokenInput}
+                    onChange={(e) => {
+                      setTelegramBotTokenInput(e.target.value);
+                      if (e.target.value.trim()) setClearTelegramToken(false);
+                    }}
+                    placeholder={
+                      form.telegramHasBotToken && !clearTelegramToken
+                        ? 'Để trống để giữ nguyên token đã lưu'
+                        : '123456789:ABCdefGHIjklMNOpqr...'
+                    }
+                    className="input-field font-mono-num flex-1"
+                  />
+                  {form.telegramHasBotToken && form.telegramTokenSource === 'db' && !clearTelegramToken && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClearTelegramToken(true);
+                        setTelegramBotTokenInput('');
+                      }}
+                      title="Ngắt kết nối và xóa token đã lưu"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-500/10"
+                    >
+                      <Unplug className="h-3.5 w-3.5" /> Ngắt
+                    </button>
+                  )}
+                </div>
+                {clearTelegramToken && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                    Token đã lưu sẽ bị xóa khi bạn nhấn Lưu cài đặt.{' '}
+                    <button
+                      type="button"
+                      onClick={() => setClearTelegramToken(false)}
+                      className="cursor-pointer font-semibold underline"
+                    >
+                      Hoàn tác
+                    </button>
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-500">Admin Chat ID / Group ID</label>
+                <input
+                  type="text"
+                  value={form.telegramChatId}
+                  onChange={(e) => setForm({ ...form, telegramChatId: e.target.value })}
+                  placeholder="VD: 123456789 hoặc -1001234567890"
+                  className="input-field font-mono-num"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={detectingChats}
+                onClick={() => void handleDetectChats()}
+                className={ROW_BUTTON_CLASS}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${detectingChats ? 'animate-spin' : ''}`} />
+                {detectingChats ? 'Đang dò...' : 'Lấy Chat ID tự động'}
+              </button>
+              <button
+                type="button"
+                disabled={testingTelegram}
+                onClick={() => void handleTestTelegram()}
+                className={ROW_BUTTON_CLASS}
+              >
+                <Send className="h-3.5 w-3.5" />
+                {testingTelegram ? 'Đang gửi...' : 'Gửi tin kiểm tra'}
+              </button>
+            </div>
+
+            {detectedChats.length > 0 && (
+              <div className="space-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-950/50">
+                <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  Cuộc trò chuyện phát hiện được (bấm để chọn):
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {detectedChats.map((chat) => (
+                    <button
+                      key={chat.id}
+                      type="button"
+                      onClick={() => setForm({ ...form, telegramChatId: chat.id })}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                        form.telegramChatId === chat.id
+                          ? 'border-cyan-500 bg-cyan-500/10 font-semibold text-cyan-700 dark:border-cyan-400 dark:text-cyan-300'
+                          : 'border-zinc-200 bg-white text-zinc-700 hover:border-cyan-500/50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'
+                      }`}
+                    >
+                      <span>{chat.title}</span>
+                      <span className="font-mono-num text-[11px] text-zinc-500">({chat.id})</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-start gap-2 border-t border-zinc-200/80 pt-3 text-[11px] text-zinc-500 dark:border-zinc-800/80 dark:text-zinc-400">
+              <BellRing className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
+              <span>
+                Tự động cảnh báo khi: có ticket/bảo hành mới, hết kho hoặc sắp hết kho, có đơn giao tay, lỗi giao hàng/NCC, biến động giá bất thường, lệch đối soát ví hằng ngày và lỗi máy chủ (500).
+              </span>
+            </div>
+          </section>
+
           <section className={`${ADMIN_CARD_CLASS} space-y-4 p-5 sm:p-6`}>
             <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
               Định giá &amp; Tỷ giá quy đổi NCC

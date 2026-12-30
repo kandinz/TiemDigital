@@ -1,9 +1,20 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, QrCode, Wallet, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, QrCode, ShieldCheck, Wallet, XCircle } from 'lucide-react';
 import { apiRequest, generateIdempotencyKey } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
-import { FULFILLMENT_LABELS, formatVnd } from '../lib/format.ts';
+import { FULFILLMENT_LABELS, formatVnd, formatWarrantySummary } from '../lib/format.ts';
 import { Link, useRouter } from '../lib/router.tsx';
+
+interface ProductVariant {
+  id: string;
+  name: string;
+  priceVnd: number;
+  warrantyType: string;
+  warrantyDuration: number;
+  warrantyTerms: string;
+  isDefault: boolean;
+  sortOrder: number;
+}
 
 interface ProductDetail {
   id: string;
@@ -12,6 +23,7 @@ interface ProductDetail {
   name: string;
   shortDescription: string;
   description: string;
+  logoUrl?: string;
   fulfillmentMode: string;
   priceVnd: number;
   saleStatus: string;
@@ -22,13 +34,15 @@ interface ProductDetail {
   customerInputLabel: string;
   customerInputPlaceholder: string;
   inStock: boolean;
+  variants?: ProductVariant[];
 }
 
-/** Trang chi tiết sản phẩm kèm hộp thanh toán bám dính và trạng thái còn hàng/hết hàng. */
+/** Trang chi tiết sản phẩm kèm chọn gói/biến thể, logo sản phẩm và hộp thanh toán bám dính. */
 export function ProductDetailPage({ slug }: { slug: string }) {
   const { user, walletBalanceVnd, refreshMe } = useAuth();
   const { navigate } = useRouter();
   const [product, setProduct] = useState<ProductDetail | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
@@ -40,7 +54,12 @@ export function ProductDetailPage({ slug }: { slug: string }) {
     setLoading(true);
     setError(null);
     void apiRequest<{ product: ProductDetail }>(`/api/catalog/products/${encodeURIComponent(slug)}`)
-      .then((res) => setProduct(res.product))
+      .then((res) => {
+        setProduct(res.product);
+        const variants = res.product.variants ?? [];
+        const defaultVariant = variants.find((v) => v.isDefault) ?? variants[0] ?? null;
+        setSelectedVariantId(defaultVariant?.id ?? '');
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Không tìm thấy sản phẩm'))
       .finally(() => setLoading(false));
   }, [slug]);
@@ -59,7 +78,11 @@ export function ProductDetailPage({ slug }: { slug: string }) {
     );
   }
 
-  const totalVnd = product.priceVnd * quantity;
+  const variants = product.variants ?? [];
+  const selectedVariant =
+    variants.find((v) => v.id === selectedVariantId) ?? variants.find((v) => v.isDefault) ?? variants[0] ?? null;
+  const unitPriceVnd = selectedVariant ? selectedVariant.priceVnd : product.priceVnd;
+  const totalVnd = unitPriceVnd * quantity;
   const walletEnough = walletBalanceVnd >= totalVnd;
   const isActive = product.saleStatus === 'active';
   const canPurchase = isActive && product.inStock;
@@ -85,6 +108,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
           items: [
             {
               productId: product.id,
+              ...(selectedVariant ? { variantId: selectedVariant.id } : {}),
               quantity,
               customerInputValue: customerInput.trim() || undefined,
             },
@@ -160,16 +184,27 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                   {product.inStock ? 'Còn hàng' : 'Hết hàng'}
                 </span>
               </div>
-              <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50">
-                {product.name}
-              </h1>
+              <div className="flex items-center gap-3.5">
+                {product.logoUrl && (
+                  <img
+                    src={product.logoUrl}
+                    alt={product.name}
+                    className="h-14 w-14 shrink-0 rounded-2xl border border-zinc-200/80 bg-white object-cover sm:h-16 sm:w-16 dark:border-zinc-800 dark:bg-zinc-900"
+                  />
+                )}
+                <h1 className="min-w-0 text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50">
+                  {product.name}
+                </h1>
+              </div>
             </div>
 
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50 px-4 py-3 lg:hidden dark:border-zinc-800 dark:bg-zinc-950/60">
               <div>
-                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Giá bán</div>
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {selectedVariant ? selectedVariant.name : 'Giá bán'}
+                </div>
                 <div className="font-price text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-                  {formatVnd(product.priceVnd)}
+                  {formatVnd(unitPriceVnd)}
                 </div>
               </div>
               <a
@@ -191,11 +226,51 @@ export function ProductDetailPage({ slug }: { slug: string }) {
 
         <aside id="checkout-box" className="card-surface h-fit scroll-mt-20 space-y-5 p-4 sm:p-6 lg:sticky lg:top-24">
           <div className="border-b border-zinc-200/80 pb-4 dark:border-zinc-800/80">
-            <div className="text-xs text-zinc-500 dark:text-zinc-400">Đơn giá</div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">
+              {selectedVariant ? `Đơn giá · ${selectedVariant.name}` : 'Đơn giá'}
+            </div>
             <div className="font-price text-3xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-              {formatVnd(product.priceVnd)}
+              {formatVnd(unitPriceVnd)}
             </div>
           </div>
+
+          {variants.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-sm font-medium text-zinc-900 dark:text-zinc-100">Chọn gói / Biến thể</div>
+              <div className="space-y-2">
+                {variants.map((variant) => {
+                  const active = selectedVariant?.id === variant.id;
+                  return (
+                    <button
+                      key={variant.id}
+                      type="button"
+                      onClick={() => setSelectedVariantId(variant.id)}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                        active
+                          ? 'border-cyan-500 bg-cyan-500/10 ring-1 ring-cyan-500/25 dark:border-cyan-400 dark:bg-cyan-400/12 dark:ring-cyan-400/25'
+                          : 'border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950/50 dark:hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                          {variant.name}
+                        </div>
+                        {variant.warrantyType !== 'none' && (
+                          <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                            <ShieldCheck className="h-3 w-3 text-cyan-600 dark:text-cyan-400" />
+                            {formatWarrantySummary(variant.warrantyType, variant.warrantyDuration)}
+                          </div>
+                        )}
+                      </div>
+                      <span className="font-price shrink-0 text-sm font-bold text-zinc-950 dark:text-zinc-50">
+                        {formatVnd(variant.priceVnd)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label className="block text-sm font-medium text-zinc-900 dark:text-zinc-100">Số lượng</label>

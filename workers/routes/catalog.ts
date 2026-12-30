@@ -4,6 +4,8 @@ import { getSetting } from '../lib/settings.ts';
 
 export const catalogRoutes = new Hono<AppEnv>();
 
+const LOGO_FILENAME_PATTERN = /^logo_[a-f0-9]+\.(png|jpg|webp|gif)$/i;
+
 /** Xác định trạng thái còn hàng/hết hàng hiển thị công khai mà không lộ số lượng tồn kho. */
 function computeProductInStock(row: Record<string, unknown>): boolean {
   if (row.sale_status !== 'active') {
@@ -26,6 +28,43 @@ function computeProductInStock(row: Record<string, unknown>): boolean {
   return true;
 }
 
+/** Chuyển đổi biến thể sản phẩm sang DTO công khai (tuyệt đối không lộ giá vốn). */
+function mapPublicVariant(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    priceVnd: Number(row.price_vnd ?? 0),
+    warrantyType: String(row.warranty_type ?? 'none'),
+    warrantyDuration: Number(row.warranty_duration ?? 0),
+    warrantyTerms: String(row.warranty_terms ?? ''),
+    isDefault: row.is_default === 1,
+    sortOrder: Number(row.sort_order ?? 0),
+  };
+}
+
+catalogRoutes.get('/media/:fileName', async (c) => {
+  const fileName = c.req.param('fileName');
+  if (!LOGO_FILENAME_PATTERN.test(fileName)) {
+    return c.json({ error: 'Media not found' }, 404);
+  }
+  const stored = await c.env.TICKET_MEDIA.getWithMetadata<{ contentType?: string }>(
+    `logos/${fileName}`,
+    { type: 'arrayBuffer' },
+  );
+  if (!stored.value) {
+    return c.json({ error: 'Media not found' }, 404);
+  }
+  const contentType = stored.metadata?.contentType || 'application/octet-stream';
+  return new Response(stored.value, {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+});
+
 catalogRoutes.get('/support', async (c) => {
   const [zaloUrl, telegramUrl, messengerUrl] = await Promise.all([
     getSetting<string>(c.env.DB, 'support.zalo_url', ''),
@@ -44,7 +83,7 @@ catalogRoutes.get('/support', async (c) => {
 
 catalogRoutes.get('/categories', async (c) => {
   const res = await c.env.DB.prepare(
-    `SELECT id, slug, name, description, sort_order
+    `SELECT id, slug, name, description, logo_url, sort_order
      FROM categories
      WHERE is_active = 1
      ORDER BY sort_order ASC, name ASC`,
@@ -56,6 +95,7 @@ catalogRoutes.get('/categories', async (c) => {
       slug: row.slug,
       name: row.name,
       description: row.description,
+      logoUrl: String(row.logo_url ?? ''),
       sortOrder: row.sort_order,
     })),
   });
@@ -81,7 +121,7 @@ catalogRoutes.get('/products', async (c) => {
   const sql = `
     SELECT p.id, p.category_id, c.slug AS category_slug, c.name AS category_name,
            c.sort_order AS category_sort_order,
-           p.slug, p.name, p.short_description, p.fulfillment_mode, p.price_vnd,
+           p.slug, p.name, p.short_description, p.logo_url, p.fulfillment_mode, p.price_vnd,
            p.sale_status, p.warranty_type, p.warranty_duration, p.warranty_terms,
            p.customer_input_required, p.customer_input_label, p.customer_input_placeholder,
            (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available,
@@ -93,7 +133,23 @@ catalogRoutes.get('/products', async (c) => {
     ORDER BY c.sort_order ASC, CASE WHEN p.sale_status = 'active' THEN 0 ELSE 1 END, p.sort_order ASC, p.name ASC
   `;
 
-  const res = await c.env.DB.prepare(sql).bind(...binds).all();
+  const [res, variantsRes] = await Promise.all([
+    c.env.DB.prepare(sql).bind(...binds).all(),
+    c.env.DB.prepare(
+      `SELECT id, product_id, name, price_vnd, warranty_type, warranty_duration, warranty_terms, is_default, sort_order
+       FROM product_variants
+       WHERE is_active = 1
+       ORDER BY product_id ASC, is_default DESC, sort_order ASC, price_vnd ASC`,
+    ).all(),
+  ]);
+
+  const variantsByProduct = new Map<string, ReturnType<typeof mapPublicVariant>[]>();
+  for (const v of variantsRes.results) {
+    const pid = String(v.product_id);
+    const list = variantsByProduct.get(pid) ?? [];
+    list.push(mapPublicVariant(v));
+    variantsByProduct.set(pid, list);
+  }
 
   return c.json({
     products: res.results.map((row) => ({
@@ -105,6 +161,7 @@ catalogRoutes.get('/products', async (c) => {
       slug: row.slug,
       name: row.name,
       shortDescription: row.short_description,
+      logoUrl: String(row.logo_url ?? ''),
       fulfillmentMode: row.fulfillment_mode,
       priceVnd: row.price_vnd,
       saleStatus: row.sale_status,
@@ -115,6 +172,7 @@ catalogRoutes.get('/products', async (c) => {
       customerInputLabel: row.customer_input_label,
       customerInputPlaceholder: row.customer_input_placeholder,
       inStock: computeProductInStock(row),
+      variants: variantsByProduct.get(String(row.id)) ?? [],
     })),
   });
 });
@@ -123,7 +181,7 @@ catalogRoutes.get('/products/:slug', async (c) => {
   const slug = c.req.param('slug');
   const row = await c.env.DB.prepare(
     `SELECT p.id, p.category_id, c.slug AS category_slug, c.name AS category_name,
-            p.slug, p.name, p.short_description, p.description, p.fulfillment_mode, p.price_vnd,
+            p.slug, p.name, p.short_description, p.description, p.logo_url, p.fulfillment_mode, p.price_vnd,
             p.sale_status, p.warranty_type, p.warranty_duration, p.warranty_terms,
             p.customer_input_required, p.customer_input_label, p.customer_input_placeholder,
             (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available,
@@ -140,6 +198,15 @@ catalogRoutes.get('/products/:slug', async (c) => {
     return c.json({ error: 'Product not found' }, 404);
   }
 
+  const variantsRes = await c.env.DB.prepare(
+    `SELECT id, product_id, name, price_vnd, warranty_type, warranty_duration, warranty_terms, is_default, sort_order
+     FROM product_variants
+     WHERE product_id = ?1 AND is_active = 1
+     ORDER BY is_default DESC, sort_order ASC, price_vnd ASC`,
+  )
+    .bind(row.id)
+    .all();
+
   return c.json({
     product: {
       id: row.id,
@@ -150,6 +217,7 @@ catalogRoutes.get('/products/:slug', async (c) => {
       name: row.name,
       shortDescription: row.short_description,
       description: row.description,
+      logoUrl: String(row.logo_url ?? ''),
       fulfillmentMode: row.fulfillment_mode,
       priceVnd: row.price_vnd,
       saleStatus: row.sale_status,
@@ -160,6 +228,7 @@ catalogRoutes.get('/products/:slug', async (c) => {
       customerInputLabel: row.customer_input_label,
       customerInputPlaceholder: row.customer_input_placeholder,
       inStock: computeProductInStock(row),
+      variants: variantsRes.results.map(mapPublicVariant),
     },
   });
 });

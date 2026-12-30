@@ -217,6 +217,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   stock_imported: 'Nhập kho mã hóa',
   order_manual_delivered: 'Giao tay đơn hàng',
   system_settings_updated: 'Cập nhật cấu hình hệ thống',
+  telegram_alert_tested: 'Kiểm tra bot Telegram',
   ticket_resolved: 'Xử lý ticket',
   payment_config_updated: 'Cập nhật cấu hình thanh toán',
 };

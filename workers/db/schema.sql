@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS categories (
   slug TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
+  logo_url TEXT NOT NULL DEFAULT '',
   default_margin_pct REAL,
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_active INTEGER NOT NULL DEFAULT 1,
@@ -122,6 +123,7 @@ CREATE TABLE IF NOT EXISTS products (
   name TEXT NOT NULL,
   short_description TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
+  logo_url TEXT NOT NULL DEFAULT '',
   fulfillment_mode TEXT NOT NULL CHECK (fulfillment_mode IN ('stock', 'supplier', 'manual', 'stock_then_supplier')),
   pricing_mode TEXT NOT NULL DEFAULT 'fixed' CHECK (pricing_mode IN ('auto_margin', 'fixed')),
   margin_pct REAL,
@@ -148,6 +150,23 @@ CREATE TABLE IF NOT EXISTS products (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_products_category_status ON products(category_id, sale_status);
+
+CREATE TABLE IF NOT EXISTS product_variants (
+  id TEXT PRIMARY KEY NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  price_vnd INTEGER NOT NULL CHECK (price_vnd >= 0 AND price_vnd <= 100000000),
+  cost_vnd INTEGER CHECK (cost_vnd IS NULL OR cost_vnd >= 0),
+  warranty_type TEXT NOT NULL DEFAULT 'none' CHECK (warranty_type IN ('none', 'days', 'months', 'lifetime')),
+  warranty_duration INTEGER NOT NULL DEFAULT 0 CHECK (warranty_duration >= 0),
+  warranty_terms TEXT NOT NULL DEFAULT '',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants(product_id, sort_order ASC);
 
 CREATE TABLE IF NOT EXISTS product_offers (
   id TEXT PRIMARY KEY NOT NULL,
@@ -209,6 +228,8 @@ CREATE TABLE IF NOT EXISTS order_items (
   id TEXT PRIMARY KEY NOT NULL,
   order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   product_id TEXT NOT NULL REFERENCES products(id),
+  variant_id TEXT,
+  variant_name TEXT NOT NULL DEFAULT '',
   product_name TEXT NOT NULL,
   fulfillment_mode TEXT NOT NULL,
   quantity INTEGER NOT NULL CHECK (quantity > 0),

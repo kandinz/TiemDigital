@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerBuiltinAdapters } from '../workers/suppliers/adapters/builtin.ts';
 import { decryptSecret, encryptSecret } from '../workers/lib/crypto.ts';
+import { sendAdminTelegramAlert, setAlertTransport } from '../workers/services/notifications.ts';
 import { Browser, send } from './helpers/client.ts';
 import { FakeHub } from './helpers/fakeHub.ts';
 import { createTestContext, type TestContext } from './helpers/testEnv.ts';
@@ -366,5 +367,204 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
 
     const delBlocked = await admin.send('/api/admin/products/prod_canva_pro_upgrade', { method: 'DELETE' });
     expect(delBlocked.status).toBe(409);
+  });
+
+  it('uploads category and product logos to KV and serves them publicly with nosniff', async () => {
+    const fd = new FormData();
+    fd.append('file', new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'brand.png', { type: 'image/png' }));
+    const uploadRes = await admin.send('/api/admin/media/upload', { method: 'POST', body: fd });
+    expect(uploadRes.status).toBe(201);
+    const uploaded = (await uploadRes.json()) as { url: string; contentType: string };
+    expect(uploaded.url).toMatch(/^\/api\/catalog\/media\/logo_[a-f0-9]+\.png$/);
+
+    const svgFd = new FormData();
+    svgFd.append('file', new File(['<svg></svg>'], 'bad.svg', { type: 'image/svg+xml' }));
+    expect((await admin.send('/api/admin/media/upload', { method: 'POST', body: svgFd })).status).toBe(400);
+
+    const served = await send(ctx, uploaded.url);
+    expect(served.status).toBe(200);
+    expect(served.headers.get('Content-Type')).toBe('image/png');
+    expect(served.headers.get('X-Content-Type-Options')).toBe('nosniff');
+
+    expect((await send(ctx, '/api/catalog/media/tickets_secret.png')).status).toBe(404);
+    expect((await send(ctx, '/api/catalog/media/..%2Ftickets%2Fsecret.png')).status).toBe(404);
+
+    const catUpdate = await admin.sendJson('PUT', '/api/admin/categories/cat_ai', { logoUrl: uploaded.url });
+    expect(catUpdate.status).toBe(200);
+    const pubCats = (await (await send(ctx, '/api/catalog/categories')).json()) as {
+      categories: Array<{ id: string; logoUrl: string }>;
+    };
+    expect(pubCats.categories.find((c) => c.id === 'cat_ai')?.logoUrl).toBe(uploaded.url);
+  });
+
+  it('supports product variants with per-variant pricing and warranty snapshot in orders', async () => {
+    const createRes = await admin.sendJson('POST', '/api/admin/products', {
+      categoryId: 'cat_ai',
+      slug: 'variant-test-pkg',
+      name: 'AI Pro Package',
+      logoUrl: 'https://example.com/ai-logo.png',
+      fulfillmentMode: 'manual',
+      pricingMode: 'fixed',
+      costVnd: 100000,
+      priceVnd: 199000,
+      warrantyType: 'days',
+      warrantyDuration: 7,
+      variants: [
+        {
+          name: 'BH 1 Tuần',
+          priceVnd: 199000,
+          costVnd: 100000,
+          warrantyType: 'days',
+          warrantyDuration: 7,
+          isDefault: true,
+          isActive: true,
+        },
+        {
+          name: 'BH 1 Tháng',
+          priceVnd: 299000,
+          costVnd: 150000,
+          warrantyType: 'months',
+          warrantyDuration: 1,
+          isDefault: false,
+          isActive: true,
+        },
+      ],
+    });
+    expect(createRes.status).toBe(201);
+    const { id: prodId } = (await createRes.json()) as { id: string };
+
+    const pubRes = await send(ctx, '/api/catalog/products/variant-test-pkg');
+    expect(pubRes.status).toBe(200);
+    const rawPub = await pubRes.text();
+    expect(rawPub).not.toContain('costVnd');
+    const pubData = JSON.parse(rawPub) as {
+      product: {
+        logoUrl: string;
+        variants: Array<{ id: string; name: string; priceVnd: number; warrantyType: string; warrantyDuration: number }>;
+      };
+    };
+    expect(pubData.product.logoUrl).toBe('https://example.com/ai-logo.png');
+    expect(pubData.product.variants).toHaveLength(2);
+    const monthVariant = pubData.product.variants.find((v) => v.name === 'BH 1 Tháng')!;
+    expect(monthVariant.priceVnd).toBe(299000);
+
+    await ctx.env.DB.prepare(
+      'INSERT OR REPLACE INTO wallets (user_id, balance_vnd, created_at, updated_at) VALUES (?1, 500000, ?2, ?2)',
+    )
+      .bind('usr_1', Date.now())
+      .run();
+    const customer = new Browser(ctx);
+    await customer.signIn(hub, 'usr_1');
+
+    const badVarOrder = await customer.sendJson('POST', '/api/orders', {
+      items: [{ productId: prodId, variantId: 'var_nonexistent', quantity: 1 }],
+      paymentMethod: 'wallet',
+      idempotencyKey: 'bad_variant_ord_1',
+    });
+    expect(badVarOrder.status).toBe(400);
+
+    const okOrder = await customer.sendJson('POST', '/api/orders', {
+      items: [{ productId: prodId, variantId: monthVariant.id, quantity: 1 }],
+      paymentMethod: 'wallet',
+      idempotencyKey: 'good_variant_ord_1',
+    });
+    expect(okOrder.status).toBe(201);
+    const { order } = (await okOrder.json()) as {
+      order: {
+        id: string;
+        totalVnd: number;
+        items: Array<{ id: string; productName: string; variantId: string; variantName: string; warrantyType: string; warrantyDuration: number }>;
+      };
+    };
+    expect(order.totalVnd).toBe(299000);
+    expect(order.items[0]).toMatchObject({
+      productName: 'AI Pro Package (BH 1 Tháng)',
+      variantId: monthVariant.id,
+      variantName: 'BH 1 Tháng',
+      warrantyType: 'months',
+      warrantyDuration: 1,
+    });
+  });
+
+  it('encrypts Telegram alert bot token, detects chats, sends test message, and honors enable switch', async () => {
+    const botToken = '123456789:ABCDEFGHijklmnopqrstuvwxyz_12345';
+    const telegramCalls: Array<{ url: string; body?: string }> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('https://api.telegram.org/')) {
+        telegramCalls.push({ url, body: typeof init?.body === 'string' ? init.body : undefined });
+        if (url.endsWith('/getMe')) {
+          return new Response(JSON.stringify({ ok: true, result: { username: 'tiemdigital_alert_bot', first_name: 'TD Alert' } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.includes('/getUpdates')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              result: [{ message: { chat: { id: -100999888777, type: 'supergroup', title: 'TD Admin Alerts' } } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/sendMessage')) {
+          return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+      }
+      return hub.fetch(input as Request, init);
+    }) as typeof fetch;
+
+    const saveRes = await admin.sendJson('PUT', '/api/admin/settings', {
+      defaultMarginPct: 15,
+      usdVndRate: 25500,
+      idrVndRate: 1.65,
+      minTopupVnd: 10000,
+      maxTopupVnd: 5000000,
+      telegramAlertsEnabled: true,
+      telegramBotToken: botToken,
+      telegramChatId: '-100999888777',
+    });
+    expect(saveRes.status).toBe(200);
+    const savedRaw = await saveRes.text();
+    expect(savedRaw).not.toContain(botToken);
+
+    const dbRow = await ctx.env.DB.prepare(
+      `SELECT value_json, is_encrypted FROM system_settings WHERE key = 'alerts.telegram_bot_token'`,
+    ).first<{ value_json: string; is_encrypted: number }>();
+    expect(dbRow?.is_encrypted).toBe(1);
+    expect(dbRow?.value_json).not.toContain(botToken);
+
+    const detectRes = await admin.sendJson('POST', '/api/admin/settings/telegram/detect-chat', {});
+    expect(detectRes.status).toBe(200);
+    expect(await detectRes.json()).toMatchObject({
+      ok: true,
+      botUsername: 'tiemdigital_alert_bot',
+      chats: [{ id: '-100999888777', type: 'supergroup', title: 'TD Admin Alerts' }],
+    });
+
+    const testRes = await admin.sendJson('POST', '/api/admin/settings/telegram/test', {});
+    expect(testRes.status).toBe(200);
+    expect(await testRes.json()).toMatchObject({ ok: true, botUsername: 'tiemdigital_alert_bot' });
+
+    setAlertTransport(null);
+    telegramCalls.length = 0;
+    await sendAdminTelegramAlert(ctx.env, '[TEST] Live alert check');
+    expect(telegramCalls.some((c) => c.url.endsWith(`/bot${botToken}/sendMessage`))).toBe(true);
+
+    await admin.sendJson('PUT', '/api/admin/settings', {
+      defaultMarginPct: 15,
+      usdVndRate: 25500,
+      idrVndRate: 1.65,
+      minTopupVnd: 10000,
+      maxTopupVnd: 5000000,
+      telegramAlertsEnabled: false,
+    });
+    telegramCalls.length = 0;
+    await sendAdminTelegramAlert(ctx.env, '[TEST] Should be skipped');
+    expect(telegramCalls).toHaveLength(0);
   });
 });

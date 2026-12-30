@@ -10,6 +10,7 @@ import { paymentRoutes } from './routes/payments.ts';
 import { ticketRoutes } from './routes/tickets.ts';
 import { adminDashboardRoutes } from './routes/admin/dashboard.ts';
 import { adminCategoryRoutes } from './routes/admin/categories.ts';
+import { adminMediaRoutes } from './routes/admin/media.ts';
 import { adminProductRoutes } from './routes/admin/products.ts';
 import { adminStockRoutes } from './routes/admin/stock.ts';
 import { adminOrderRoutes } from './routes/admin/orders.ts';
@@ -21,6 +22,7 @@ import { adminUserRoutes } from './routes/admin/users.ts';
 import { adminSettingsRoutes } from './routes/admin/settings.ts';
 import { hubRoutes } from './routes/hub.ts';
 import { fulfillOrder } from './services/orders.ts';
+import { sendAdminTelegramAlert } from './services/notifications.ts';
 import { registerBuiltinAdapters } from './suppliers/adapters/builtin.ts';
 
 registerBuiltinAdapters();
@@ -28,11 +30,23 @@ registerBuiltinAdapters();
 export const app = new Hono<AppEnv>();
 
 app.onError((err, c) => {
+  const errorMessage = err instanceof Error ? err.message : String(err);
   console.error('Unhandled worker error', {
     path: c.req.path,
     method: c.req.method,
-    error: err instanceof Error ? err.message : String(err),
+    error: errorMessage,
   });
+  if (c.env.ENVIRONMENT !== 'test') {
+    const alertTask = sendAdminTelegramAlert(
+      c.env,
+      `[ERROR 500] ${c.req.method} ${c.req.path}: ${errorMessage.slice(0, 300)}`,
+    );
+    try {
+      c.executionCtx.waitUntil(alertTask);
+    } catch {
+      void alertTask;
+    }
+  }
   return c.json({ error: 'Internal server error' }, 500);
 });
 
@@ -54,6 +68,7 @@ const adminApi = new Hono<AppEnv>();
 adminApi.use('*', requireAdmin);
 adminApi.route('/dashboard', adminDashboardRoutes);
 adminApi.route('/categories', adminCategoryRoutes);
+adminApi.route('/media', adminMediaRoutes);
 adminApi.route('/products', adminProductRoutes);
 adminApi.route('/stock', adminStockRoutes);
 adminApi.route('/orders', adminOrderRoutes);

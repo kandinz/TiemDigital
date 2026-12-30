@@ -35,6 +35,8 @@ export interface OrderItemRow {
   id: string;
   order_id: string;
   product_id: string;
+  variant_id: string | null;
+  variant_name: string;
   product_name: string;
   fulfillment_mode: FulfillmentMode;
   quantity: number;
@@ -351,7 +353,7 @@ export async function createOrder(
   env: Env,
   params: {
     userId: string;
-    items: Array<{ productId: string; quantity: number; customerInputValue?: string }>;
+    items: Array<{ productId: string; variantId?: string; quantity: number; customerInputValue?: string }>;
     paymentMethod: PaymentMethod;
     idempotencyKey: string;
     customerNote?: string;
@@ -381,6 +383,8 @@ export async function createOrder(
   // Bước 2: Đọc và xác thực từng sản phẩm đang hoạt động cùng trường nhập liệu khách (nếu bắt buộc).
   const snapshots: Array<{
     productId: string;
+    variantId: string | null;
+    variantName: string;
     productName: string;
     fulfillmentMode: FulfillmentMode;
     quantity: number;
@@ -429,19 +433,61 @@ export async function createOrder(
       };
     }
 
+    const variantsRes = await db
+      .prepare(
+        `SELECT id, name, price_vnd, cost_vnd, warranty_type, warranty_duration, warranty_terms, is_default
+         FROM product_variants
+         WHERE product_id = ?1 AND is_active = 1
+         ORDER BY is_default DESC, sort_order ASC, price_vnd ASC`,
+      )
+      .bind(product.id)
+      .all<{
+        id: string;
+        name: string;
+        price_vnd: number;
+        cost_vnd: number | null;
+        warranty_type: WarrantyType;
+        warranty_duration: number;
+        warranty_terms: string;
+        is_default: number;
+      }>();
+
+    let selectedVariant: (typeof variantsRes.results)[number] | null = null;
+    if (item.variantId) {
+      selectedVariant = variantsRes.results.find((v) => v.id === item.variantId) ?? null;
+      if (!selectedVariant) {
+        return {
+          ok: false,
+          error: 'Invalid or unavailable product variant',
+          statusCode: 400,
+        };
+      }
+    } else if (variantsRes.results.length > 0) {
+      selectedVariant = variantsRes.results.find((v) => v.is_default === 1) ?? variantsRes.results[0];
+    }
+
+    const unitPriceVnd = selectedVariant ? selectedVariant.price_vnd : product.price_vnd;
+    const unitCostVnd = selectedVariant?.cost_vnd ?? product.cost_vnd;
+    const warrantyType = selectedVariant ? selectedVariant.warranty_type : product.warranty_type;
+    const warrantyDuration = selectedVariant ? selectedVariant.warranty_duration : product.warranty_duration;
+    const warrantyTerms = (selectedVariant?.warranty_terms || '').trim() || product.warranty_terms;
+    const productName = selectedVariant ? `${product.name} (${selectedVariant.name})` : product.name;
+
     snapshots.push({
       productId: product.id,
-      productName: product.name,
+      variantId: selectedVariant?.id ?? null,
+      variantName: selectedVariant?.name ?? '',
+      productName,
       fulfillmentMode: product.fulfillment_mode,
       quantity: item.quantity,
-      unitPriceVnd: product.price_vnd,
-      unitCostVnd: product.cost_vnd,
-      warrantyType: product.warranty_type,
-      warrantyDuration: product.warranty_duration,
-      warrantyTerms: product.warranty_terms,
+      unitPriceVnd,
+      unitCostVnd,
+      warrantyType,
+      warrantyDuration,
+      warrantyTerms,
       customerInputValue: cleanInput || null,
     });
-    totalVnd += product.price_vnd * item.quantity;
+    totalVnd += unitPriceVnd * item.quantity;
   }
 
   const orderId = createId('ord');
@@ -524,15 +570,17 @@ export async function createOrder(
     await db
       .prepare(
         `INSERT INTO order_items (
-          id, order_id, product_id, product_name, fulfillment_mode, quantity, delivered_quantity,
+          id, order_id, product_id, variant_id, variant_name, product_name, fulfillment_mode, quantity, delivered_quantity,
           unit_price_vnd, unit_cost_vnd, warranty_type, warranty_duration, warranty_terms,
           customer_input_value, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)`,
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)`,
       )
       .bind(
         createId('oi'),
         orderId,
         snap.productId,
+        snap.variantId,
+        snap.variantName,
         snap.productName,
         snap.fulfillmentMode,
         snap.quantity,
@@ -638,6 +686,8 @@ export async function toCustomerOrderDetail(
     items: itemsRes.results.map((item) => ({
       id: item.id,
       productId: item.product_id,
+      variantId: item.variant_id ?? null,
+      variantName: item.variant_name ?? '',
       productName: item.product_name,
       quantity: item.quantity,
       deliveredQuantity: item.delivered_quantity,

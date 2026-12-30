@@ -11,6 +11,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
+import { LogoUploader } from '../../components/LogoUploader.tsx';
 import { Modal } from '../../components/Modal.tsx';
 import { apiRequest } from '../../lib/api.ts';
 import { slugifyVietnamese } from '../../lib/format.ts';
@@ -32,6 +33,7 @@ interface ManagedCategory {
   slug: string;
   name: string;
   description: string;
+  logoUrl: string;
   defaultMarginPct: number | null;
   sortOrder: number;
   isActive: boolean;
@@ -44,6 +46,7 @@ const EMPTY_CATEGORY_FORM = {
   name: '',
   slug: '',
   description: '',
+  logoUrl: '',
   defaultMarginPct: '15',
   sortOrder: '',
   isActive: true,
@@ -174,6 +177,7 @@ export function AdminCategories() {
       name: cat.name,
       slug: cat.slug,
       description: cat.description,
+      logoUrl: cat.logoUrl ?? '',
       defaultMarginPct: cat.defaultMarginPct !== null ? String(cat.defaultMarginPct) : '',
       sortOrder: String(cat.sortOrder),
       isActive: cat.isActive,
@@ -191,6 +195,7 @@ export function AdminCategories() {
         name: form.name.trim(),
         slug: form.slug.trim(),
         description: form.description.trim(),
+        logoUrl: form.logoUrl,
         defaultMarginPct: marginRaw === '' ? null : Number(marginRaw),
         ...(sortRaw === '' ? {} : { sortOrder: Number(sortRaw) }),
         isActive: form.isActive,
@@ -367,15 +372,30 @@ export function AdminCategories() {
                         </div>
                       </td>
                       <td className="py-3.5 pr-4">
-                        <div className="font-semibold text-zinc-950 dark:text-zinc-100">{cat.name}</div>
-                        <div className="font-mono-num mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                          {cat.slug}
-                        </div>
-                        {cat.description && (
-                          <div className="mt-0.5 max-w-md truncate text-xs text-zinc-500 dark:text-zinc-400">
-                            {cat.description}
+                        <div className="flex items-center gap-3">
+                          {cat.logoUrl ? (
+                            <img
+                              src={cat.logoUrl}
+                              alt={cat.name}
+                              className="h-9 w-9 shrink-0 rounded-xl border border-zinc-200 bg-white object-cover dark:border-zinc-700 dark:bg-zinc-900"
+                            />
+                          ) : (
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900">
+                              <FolderTree className="h-4 w-4" />
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-zinc-950 dark:text-zinc-100">{cat.name}</div>
+                            <div className="font-mono-num mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                              {cat.slug}
+                            </div>
+                            {cat.description && (
+                              <div className="mt-0.5 max-w-md truncate text-xs text-zinc-500 dark:text-zinc-400">
+                                {cat.description}
+                              </div>
+                            )}
                           </div>
-                        )}
+                        </div>
                       </td>
                       <td className="font-mono-num py-3.5 pr-4 text-right text-xs font-medium">
                         {cat.productCount}
@@ -426,6 +446,12 @@ export function AdminCategories() {
           size="md"
         >
           <form onSubmit={handleSave} className="space-y-3.5">
+            <LogoUploader
+              value={form.logoUrl}
+              onChange={(url) => setForm((prev) => ({ ...prev, logoUrl: url }))}
+              label="Ảnh logo danh mục"
+              fallbackIcon={FolderTree}
+            />
             <div className="space-y-1">
               <label className="text-xs font-medium text-zinc-500">Tên danh mục</label>
               <input

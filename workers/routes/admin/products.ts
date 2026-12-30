@@ -3,11 +3,80 @@ import { z } from 'zod';
 import type { AppEnv } from '../../types.ts';
 import { createId } from '../../lib/ids.ts';
 import { recordAuditLog } from '../../services/audit.ts';
+import { normalizeLogoUrl } from './media.ts';
 
 export const adminProductRoutes = new Hono<AppEnv>();
 
+const productVariantInputSchema = z.object({
+  id: z.string().min(1).max(80).optional(),
+  name: z.string().min(1).max(120),
+  priceVnd: z.number().int().min(0).max(100_000_000),
+  costVnd: z.number().int().min(0).nullable().optional(),
+  warrantyType: z.enum(['none', 'days', 'months', 'lifetime']).default('none'),
+  warrantyDuration: z.number().int().min(0).max(3650).default(0),
+  warrantyTerms: z.string().max(2000).default(''),
+  isDefault: z.boolean().default(false),
+  isActive: z.boolean().default(true),
+});
+
+type ProductVariantInput = z.infer<typeof productVariantInputSchema>;
+
+/** Đồng bộ toàn bộ biến thể của sản phẩm và trả về biến thể mặc định đang hoạt động (nếu có). */
+async function syncProductVariants(
+  db: D1Database,
+  productId: string,
+  variants: ProductVariantInput[],
+  nowMs: number,
+): Promise<ProductVariantInput | null> {
+  const existingRows = await db
+    .prepare('SELECT id FROM product_variants WHERE product_id = ?1')
+    .bind(productId)
+    .all<{ id: string }>();
+  const existingIds = new Set(existingRows.results.map((r) => r.id));
+
+  let defaultActiveIndex = variants.findIndex((v) => v.isActive && v.isDefault);
+  if (defaultActiveIndex === -1) {
+    defaultActiveIndex = variants.findIndex((v) => v.isActive);
+  }
+
+  const statements: D1PreparedStatement[] = [
+    db.prepare('DELETE FROM product_variants WHERE product_id = ?1').bind(productId),
+  ];
+  variants.forEach((variant, index) => {
+    const id = variant.id && existingIds.has(variant.id) ? variant.id : createId('var');
+    const isDefault = index === defaultActiveIndex ? 1 : 0;
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO product_variants (
+            id, product_id, name, price_vnd, cost_vnd,
+            warranty_type, warranty_duration, warranty_terms,
+            is_default, sort_order, is_active, created_at, updated_at
+          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)`,
+        )
+        .bind(
+          id,
+          productId,
+          variant.name.trim(),
+          variant.priceVnd,
+          variant.costVnd ?? null,
+          variant.warrantyType,
+          variant.warrantyType === 'days' || variant.warrantyType === 'months' ? variant.warrantyDuration : 0,
+          variant.warrantyTerms.trim(),
+          isDefault,
+          index + 1,
+          variant.isActive ? 1 : 0,
+          nowMs,
+        ),
+    );
+  });
+
+  await db.batch(statements);
+  return defaultActiveIndex >= 0 ? variants[defaultActiveIndex] : null;
+}
+
 adminProductRoutes.get('/', async (c) => {
-  const [categoriesRes, productsRes, offersRes] = await Promise.all([
+  const [categoriesRes, productsRes, offersRes, variantsRes] = await Promise.all([
     c.env.DB.prepare('SELECT * FROM categories ORDER BY sort_order ASC, name ASC').all(),
     c.env.DB.prepare(
       `SELECT p.*, c.name AS category_name,
@@ -23,7 +92,29 @@ adminProductRoutes.get('/', async (c) => {
        JOIN suppliers s ON s.id = o.supplier_id
        ORDER BY o.product_id ASC, o.priority ASC`,
     ).all(),
+    c.env.DB.prepare(
+      'SELECT * FROM product_variants ORDER BY product_id ASC, sort_order ASC, price_vnd ASC',
+    ).all(),
   ]);
+
+  const variantsByProduct = new Map<string, Array<Record<string, unknown>>>();
+  for (const variant of variantsRes.results) {
+    const pid = String(variant.product_id);
+    const list = variantsByProduct.get(pid) ?? [];
+    list.push({
+      id: variant.id,
+      name: variant.name,
+      priceVnd: Number(variant.price_vnd ?? 0),
+      costVnd: variant.cost_vnd === null || variant.cost_vnd === undefined ? null : Number(variant.cost_vnd),
+      warrantyType: variant.warranty_type,
+      warrantyDuration: Number(variant.warranty_duration ?? 0),
+      warrantyTerms: variant.warranty_terms ?? '',
+      isDefault: variant.is_default === 1,
+      sortOrder: Number(variant.sort_order ?? 0),
+      isActive: variant.is_active === 1,
+    });
+    variantsByProduct.set(pid, list);
+  }
 
   const offersByProduct = new Map<string, Array<Record<string, unknown>>>();
   for (const offer of offersRes.results) {
@@ -51,6 +142,7 @@ adminProductRoutes.get('/', async (c) => {
       slug: cat.slug,
       name: cat.name,
       description: cat.description ?? '',
+      logoUrl: String(cat.logo_url ?? ''),
       defaultMarginPct: cat.default_margin_pct,
       sortOrder: Number(cat.sort_order ?? 0),
       isActive: cat.is_active === 1,
@@ -63,6 +155,7 @@ adminProductRoutes.get('/', async (c) => {
       name: p.name,
       shortDescription: p.short_description,
       description: p.description,
+      logoUrl: String(p.logo_url ?? ''),
       fulfillmentMode: p.fulfillment_mode,
       pricingMode: p.pricing_mode,
       marginPct: p.margin_pct,
@@ -81,6 +174,7 @@ adminProductRoutes.get('/', async (c) => {
       stockAvailable: p.stock_available,
       orderCount: Number(p.order_count ?? 0),
       offers: offersByProduct.get(String(p.id)) ?? [],
+      variants: variantsByProduct.get(String(p.id)) ?? [],
     })),
   });
 });
@@ -91,6 +185,7 @@ const productUpsertSchema = z.object({
   name: z.string().min(2).max(160),
   shortDescription: z.string().max(300).default(''),
   description: z.string().max(5000).default(''),
+  logoUrl: z.string().max(400).default(''),
   fulfillmentMode: z.enum(['stock', 'supplier', 'manual', 'stock_then_supplier']),
   pricingMode: z.enum(['auto_margin', 'fixed']),
   marginPct: z.number().min(0).max(500).nullable().optional(),
@@ -104,6 +199,7 @@ const productUpsertSchema = z.object({
   customerInputLabel: z.string().max(160).default(''),
   customerInputPlaceholder: z.string().max(160).default(''),
   lowStockThreshold: z.number().int().min(0).max(1000).default(5),
+  variants: z.array(productVariantInputSchema).max(30).optional(),
 });
 
 adminProductRoutes.post('/', async (c) => {
@@ -114,16 +210,32 @@ adminProductRoutes.post('/', async (c) => {
     return c.json({ error: 'Invalid product data', issues: parsed.error.issues }, 400);
   }
   const d = parsed.data;
+  const cleanLogoUrl = normalizeLogoUrl(d.logoUrl);
+  if (cleanLogoUrl === null) {
+    return c.json({ error: 'Invalid logo URL' }, 400);
+  }
+
+  const defaultVariant = d.variants
+    ? d.variants.find((v) => v.isActive && v.isDefault) ?? d.variants.find((v) => v.isActive) ?? null
+    : null;
+  const effectivePriceVnd = defaultVariant ? defaultVariant.priceVnd : d.priceVnd;
+  const effectiveWarrantyType = defaultVariant ? defaultVariant.warrantyType : d.warrantyType;
+  const effectiveWarrantyDuration = defaultVariant
+    ? defaultVariant.warrantyType === 'days' || defaultVariant.warrantyType === 'months'
+      ? defaultVariant.warrantyDuration
+      : 0
+    : d.warrantyDuration;
+
   const id = createId('prod');
   const nowMs = Date.now();
   await c.env.DB.prepare(
     `INSERT INTO products (
-      id, category_id, slug, name, short_description, description,
+      id, category_id, slug, name, short_description, description, logo_url,
       fulfillment_mode, pricing_mode, margin_pct, cost_vnd, price_vnd,
       sale_status, warranty_type, warranty_duration, warranty_terms,
       customer_input_required, customer_input_label, customer_input_placeholder,
       low_stock_threshold, created_at, updated_at
-    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20)`,
+    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?21)`,
   )
     .bind(
       id,
@@ -132,14 +244,15 @@ adminProductRoutes.post('/', async (c) => {
       d.name.trim(),
       d.shortDescription,
       d.description,
+      cleanLogoUrl,
       d.fulfillmentMode,
       d.pricingMode,
       d.marginPct ?? null,
       d.costVnd,
-      d.priceVnd,
+      effectivePriceVnd,
       d.saleStatus,
-      d.warrantyType,
-      d.warrantyDuration,
+      effectiveWarrantyType,
+      effectiveWarrantyDuration,
       d.warrantyTerms,
       d.customerInputRequired ? 1 : 0,
       d.customerInputLabel,
@@ -149,13 +262,17 @@ adminProductRoutes.post('/', async (c) => {
     )
     .run();
 
+  if (d.variants !== undefined) {
+    await syncProductVariants(c.env.DB, id, d.variants, nowMs);
+  }
+
   await recordAuditLog(c.env.DB, {
     actorId: admin.id,
     actorRole: 'admin',
     action: 'product_created',
     entityType: 'product',
     entityId: id,
-    metadata: { name: d.name, priceVnd: d.priceVnd },
+    metadata: { name: d.name, priceVnd: effectivePriceVnd, variantCount: d.variants?.length ?? 0 },
     nowMs,
   });
 
@@ -171,16 +288,32 @@ adminProductRoutes.put('/:id', async (c) => {
     return c.json({ error: 'Invalid product data', issues: parsed.error.issues }, 400);
   }
   const d = parsed.data;
+  const cleanLogoUrl = normalizeLogoUrl(d.logoUrl);
+  if (cleanLogoUrl === null) {
+    return c.json({ error: 'Invalid logo URL' }, 400);
+  }
+
+  const defaultVariant = d.variants
+    ? d.variants.find((v) => v.isActive && v.isDefault) ?? d.variants.find((v) => v.isActive) ?? null
+    : null;
+  const effectivePriceVnd = defaultVariant ? defaultVariant.priceVnd : d.priceVnd;
+  const effectiveWarrantyType = defaultVariant ? defaultVariant.warrantyType : d.warrantyType;
+  const effectiveWarrantyDuration = defaultVariant
+    ? defaultVariant.warrantyType === 'days' || defaultVariant.warrantyType === 'months'
+      ? defaultVariant.warrantyDuration
+      : 0
+    : d.warrantyDuration;
+
   const nowMs = Date.now();
   await c.env.DB.prepare(
     `UPDATE products
-     SET category_id = ?1, slug = ?2, name = ?3, short_description = ?4, description = ?5,
-         fulfillment_mode = ?6, pricing_mode = ?7, margin_pct = ?8, cost_vnd = ?9, price_vnd = ?10,
-         pending_cost_vnd = NULL, sale_status = ?11, pause_reason = NULL,
-         warranty_type = ?12, warranty_duration = ?13, warranty_terms = ?14,
-         customer_input_required = ?15, customer_input_label = ?16, customer_input_placeholder = ?17,
-         low_stock_threshold = ?18, updated_at = ?19
-     WHERE id = ?20`,
+     SET category_id = ?1, slug = ?2, name = ?3, short_description = ?4, description = ?5, logo_url = ?6,
+         fulfillment_mode = ?7, pricing_mode = ?8, margin_pct = ?9, cost_vnd = ?10, price_vnd = ?11,
+         pending_cost_vnd = NULL, sale_status = ?12, pause_reason = NULL,
+         warranty_type = ?13, warranty_duration = ?14, warranty_terms = ?15,
+         customer_input_required = ?16, customer_input_label = ?17, customer_input_placeholder = ?18,
+         low_stock_threshold = ?19, updated_at = ?20
+     WHERE id = ?21`,
   )
     .bind(
       d.categoryId,
@@ -188,14 +321,15 @@ adminProductRoutes.put('/:id', async (c) => {
       d.name.trim(),
       d.shortDescription,
       d.description,
+      cleanLogoUrl,
       d.fulfillmentMode,
       d.pricingMode,
       d.marginPct ?? null,
       d.costVnd,
-      d.priceVnd,
+      effectivePriceVnd,
       d.saleStatus,
-      d.warrantyType,
-      d.warrantyDuration,
+      effectiveWarrantyType,
+      effectiveWarrantyDuration,
       d.warrantyTerms,
       d.customerInputRequired ? 1 : 0,
       d.customerInputLabel,
@@ -206,13 +340,22 @@ adminProductRoutes.put('/:id', async (c) => {
     )
     .run();
 
+  if (d.variants !== undefined) {
+    await syncProductVariants(c.env.DB, id, d.variants, nowMs);
+  }
+
   await recordAuditLog(c.env.DB, {
     actorId: admin.id,
     actorRole: 'admin',
     action: 'product_updated',
     entityType: 'product',
     entityId: id,
-    metadata: { name: d.name, priceVnd: d.priceVnd, saleStatus: d.saleStatus },
+    metadata: {
+      name: d.name,
+      priceVnd: effectivePriceVnd,
+      saleStatus: d.saleStatus,
+      variantCount: d.variants?.length ?? undefined,
+    },
     nowMs,
   });
 

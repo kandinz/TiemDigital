@@ -10,6 +10,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
+import { LogoUploader } from '../../components/LogoUploader.tsx';
 import { Modal } from '../../components/Modal.tsx';
 import { apiRequest } from '../../lib/api.ts';
 import {
@@ -56,6 +57,32 @@ interface AdminOffer {
   stockCount: number | null;
 }
 
+interface AdminProductVariant {
+  id: string;
+  name: string;
+  priceVnd: number;
+  costVnd: number | null;
+  warrantyType: string;
+  warrantyDuration: number;
+  warrantyTerms: string;
+  isDefault: boolean;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+interface VariantFormRow {
+  localKey: string;
+  id?: string;
+  name: string;
+  priceVnd: string;
+  costVnd: string;
+  warrantyType: string;
+  warrantyDuration: string;
+  warrantyTerms: string;
+  isDefault: boolean;
+  isActive: boolean;
+}
+
 interface AdminProduct {
   id: string;
   categoryId: string;
@@ -64,6 +91,7 @@ interface AdminProduct {
   name: string;
   shortDescription: string;
   description: string;
+  logoUrl: string;
   fulfillmentMode: string;
   pricingMode: string;
   marginPct: number | null;
@@ -82,6 +110,7 @@ interface AdminProduct {
   stockAvailable: number;
   orderCount: number;
   offers: AdminOffer[];
+  variants: AdminProductVariant[];
 }
 
 interface SupplierLite {
@@ -107,6 +136,7 @@ const EMPTY_FORM = {
   name: '',
   shortDescription: '',
   description: '',
+  logoUrl: '',
   fulfillmentMode: 'stock',
   pricingMode: 'fixed',
   marginPct: '15',
@@ -120,6 +150,7 @@ const EMPTY_FORM = {
   customerInputLabel: '',
   customerInputPlaceholder: '',
   lowStockThreshold: '5',
+  variants: [] as VariantFormRow[],
 };
 
 /** Trang quản lý sản phẩm, danh mục và gắn nhiều nguồn NCC với chọn trực tiếp từ catalog NCC. */
@@ -224,6 +255,7 @@ export function AdminProducts() {
       name: p.name,
       shortDescription: p.shortDescription,
       description: p.description,
+      logoUrl: p.logoUrl ?? '',
       fulfillmentMode: p.fulfillmentMode,
       pricingMode: p.pricingMode,
       marginPct: p.marginPct !== null ? String(p.marginPct) : '15',
@@ -237,12 +269,86 @@ export function AdminProducts() {
       customerInputLabel: p.customerInputLabel,
       customerInputPlaceholder: p.customerInputPlaceholder,
       lowStockThreshold: String(p.lowStockThreshold),
+      variants: (p.variants ?? []).map((v) => ({
+        localKey: v.id,
+        id: v.id,
+        name: v.name,
+        priceVnd: String(v.priceVnd),
+        costVnd: v.costVnd === null || v.costVnd === undefined ? '' : String(v.costVnd),
+        warrantyType: v.warrantyType,
+        warrantyDuration: String(v.warrantyDuration),
+        warrantyTerms: v.warrantyTerms ?? '',
+        isDefault: v.isDefault,
+        isActive: v.isActive,
+      })),
     });
     setFormOpen(true);
   };
 
+  const addVariantRow = () => {
+    setForm((prev) => ({
+      ...prev,
+      variants: [
+        ...prev.variants,
+        {
+          localKey: `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: '',
+          priceVnd: prev.priceVnd || '0',
+          costVnd: '',
+          warrantyType: prev.warrantyType || 'days',
+          warrantyDuration: prev.warrantyDuration || '7',
+          warrantyTerms: '',
+          isDefault: prev.variants.length === 0,
+          isActive: true,
+        },
+      ],
+    }));
+  };
+
+  const updateVariantRow = (localKey: string, patch: Partial<VariantFormRow>) => {
+    setForm((prev) => ({
+      ...prev,
+      variants: prev.variants.map((row) => {
+        if (patch.isDefault) {
+          return row.localKey === localKey ? { ...row, ...patch, isDefault: true } : { ...row, isDefault: false };
+        }
+        return row.localKey === localKey ? { ...row, ...patch } : row;
+      }),
+    }));
+  };
+
+  const removeVariantRow = (localKey: string) => {
+    setForm((prev) => {
+      const next = prev.variants.filter((row) => row.localKey !== localKey);
+      if (next.length > 0 && !next.some((row) => row.isDefault && row.isActive)) {
+        const firstActiveIdx = next.findIndex((row) => row.isActive);
+        if (firstActiveIdx >= 0) {
+          next[firstActiveIdx] = { ...next[firstActiveIdx], isDefault: true };
+        }
+      }
+      return { ...prev, variants: next };
+    });
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedVariants = form.variants.map((v) => ({
+      ...(v.id ? { id: v.id } : {}),
+      name: v.name.trim(),
+      priceVnd: Number(v.priceVnd) || 0,
+      costVnd: v.costVnd.trim() === '' ? null : Number(v.costVnd) || 0,
+      warrantyType: v.warrantyType,
+      warrantyDuration:
+        v.warrantyType === 'days' || v.warrantyType === 'months' ? Number(v.warrantyDuration) || 0 : 0,
+      warrantyTerms: v.warrantyTerms.trim(),
+      isDefault: v.isDefault,
+      isActive: v.isActive,
+    }));
+    if (cleanedVariants.some((v) => !v.name)) {
+      showError(new Error('Vui lòng nhập tên cho tất cả biến thể hoặc xóa dòng trống.'));
+      return;
+    }
+
     const body = {
       ...form,
       marginPct: form.pricingMode === 'auto_margin' ? Number(form.marginPct) : null,
@@ -250,6 +356,7 @@ export function AdminProducts() {
       priceVnd: Number(form.priceVnd),
       warrantyDuration: Number(form.warrantyDuration),
       lowStockThreshold: Number(form.lowStockThreshold),
+      variants: cleanedVariants,
     };
     try {
       if (editingId) {
@@ -474,23 +581,48 @@ export function AdminProducts() {
             return (
               <tr key={p.id}>
                 <td className="py-3.5 pr-4">
-                  <div className="font-semibold text-zinc-950 dark:text-zinc-100">{p.name}</div>
-                  <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                    {p.categoryName} · {FULFILLMENT_LABELS[p.fulfillmentMode] ?? p.fulfillmentMode} ·{' '}
-                    {p.offers.length} NCC
-                  </div>
-                  {p.pauseReason && (
-                    <div className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-                      {p.pauseReason}
-                      {p.pendingCostVnd !== null && ` (giá vốn mới: ${formatVnd(p.pendingCostVnd)})`}
+                  <div className="flex items-center gap-3">
+                    {p.logoUrl ? (
+                      <img
+                        src={p.logoUrl}
+                        alt={p.name}
+                        className="h-10 w-10 shrink-0 rounded-xl border border-zinc-200 bg-white object-cover dark:border-zinc-700 dark:bg-zinc-900"
+                      />
+                    ) : (
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900">
+                        <Box className="h-4.5 w-4.5" />
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-semibold text-zinc-950 dark:text-zinc-100">{p.name}</div>
+                      <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                        {p.categoryName} · {FULFILLMENT_LABELS[p.fulfillmentMode] ?? p.fulfillmentMode} ·{' '}
+                        {p.offers.length} NCC
+                        {p.variants && p.variants.length > 0 && ` · ${p.variants.length} biến thể`}
+                      </div>
+                      {p.pauseReason && (
+                        <div className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                          {p.pauseReason}
+                          {p.pendingCostVnd !== null && ` (giá vốn mới: ${formatVnd(p.pendingCostVnd)})`}
+                        </div>
+                      )}
                     </div>
-                  )}
+                  </div>
                 </td>
                 <td className="font-mono-num py-3.5 pr-4 text-right text-xs text-zinc-500 dark:text-zinc-400">
                   {formatVnd(p.costVnd)}
                 </td>
                 <td className="font-mono-num py-3.5 pr-4 text-right text-xs font-semibold">
-                  {formatVnd(p.priceVnd)}
+                  {(() => {
+                    const activeVariants = (p.variants ?? []).filter((v) => v.isActive);
+                    if (activeVariants.length === 0) return formatVnd(p.priceVnd);
+                    const prices = activeVariants.map((v) => v.priceVnd);
+                    const minPrice = Math.min(...prices);
+                    const maxPrice = Math.max(...prices);
+                    return minPrice === maxPrice
+                      ? formatVnd(minPrice)
+                      : `${formatVnd(minPrice)} – ${formatVnd(maxPrice)}`;
+                  })()}
                 </td>
                 <td
                   className={`font-mono-num py-3.5 pr-4 text-right text-xs font-semibold ${
@@ -599,9 +731,17 @@ export function AdminProducts() {
         <Modal
           title={editingId ? 'Chỉnh sửa sản phẩm' : 'Tạo sản phẩm mới'}
           onClose={() => setFormOpen(false)}
-          size="lg"
+          size="xl"
         >
           <form onSubmit={handleSave} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <LogoUploader
+                value={form.logoUrl}
+                onChange={(url) => setForm((prev) => ({ ...prev, logoUrl: url }))}
+                label="Ảnh logo sản phẩm"
+                fallbackIcon={Box}
+              />
+            </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-zinc-500">Danh mục</label>
               <select
@@ -654,10 +794,11 @@ export function AdminProducts() {
             <div className="space-y-1 sm:col-span-2">
               <label className="text-xs font-medium text-zinc-500">Mô tả chi tiết</label>
               <textarea
-                rows={3}
+                rows={8}
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
-                className="input-field"
+                placeholder="Nhập hướng dẫn sử dụng, tính năng chi tiết, lưu ý khi nhận hàng..."
+                className="input-field min-h-[200px] resize-y leading-relaxed"
               />
             </div>
             <div className="space-y-1">
@@ -772,6 +913,152 @@ export function AdminProducts() {
                 className="input-field"
               />
             </div>
+            <div className="space-y-3 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 sm:col-span-2 dark:border-zinc-800 dark:bg-zinc-950/50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                    Biến thể &amp; gói bảo hành (tùy chọn)
+                  </h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    VD: BH 1 Tuần = 199.000₫, BH 1 Tháng = 299.000₫. Khi có biến thể, giá và thời hạn bảo hành sẽ tự lấy theo gói khách chọn.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addVariantRow}
+                  className={ROW_BUTTON_CLASS}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Thêm biến thể
+                </button>
+              </div>
+
+              {form.variants.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-center text-xs text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+                  Chưa có biến thể nào — sản phẩm sẽ dùng giá bán và bảo hành mặc định ở trên.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {form.variants.map((variant) => (
+                    <div
+                      key={variant.localKey}
+                      className="space-y-2.5 rounded-xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900/90"
+                    >
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.5fr_1fr_1fr_auto]">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">Tên biến thể *</label>
+                          <input
+                            required
+                            value={variant.name}
+                            onChange={(e) => updateVariantRow(variant.localKey, { name: e.target.value })}
+                            placeholder="VD: BH 1 Tháng"
+                            className="input-field"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">Giá bán (VNĐ) *</label>
+                          <input
+                            required
+                            type="number"
+                            min={0}
+                            max={100000000}
+                            value={variant.priceVnd}
+                            onChange={(e) => updateVariantRow(variant.localKey, { priceVnd: e.target.value })}
+                            className="input-field font-mono-num"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">Giá vốn (tùy chọn)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={variant.costVnd}
+                            onChange={(e) => updateVariantRow(variant.localKey, { costVnd: e.target.value })}
+                            placeholder="Dùng giá vốn gốc"
+                            className="input-field font-mono-num"
+                          />
+                        </div>
+                        <div className="flex items-end">
+                          <button
+                            type="button"
+                            onClick={() => removeVariantRow(variant.localKey)}
+                            aria-label="Xóa biến thể"
+                            title="Xóa biến thể"
+                            className="inline-flex h-[38px] w-[38px] cursor-pointer items-center justify-center rounded-lg border border-red-200 bg-white text-red-600 transition-colors hover:bg-red-50 dark:border-red-900/60 dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-500/10"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_110px_1.5fr_auto] sm:items-end">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">Kiểu bảo hành</label>
+                          <select
+                            value={variant.warrantyType}
+                            onChange={(e) => updateVariantRow(variant.localKey, { warrantyType: e.target.value })}
+                            className="input-field"
+                          >
+                            <option value="none">Không bảo hành</option>
+                            <option value="days">Theo ngày</option>
+                            <option value="months">Theo tháng</option>
+                            <option value="lifetime">Trọn đời</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">Số ngày / tháng</label>
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={variant.warrantyType === 'none' || variant.warrantyType === 'lifetime'}
+                            value={variant.warrantyDuration}
+                            onChange={(e) =>
+                              updateVariantRow(variant.localKey, { warrantyDuration: e.target.value })
+                            }
+                            className="input-field font-mono-num disabled:opacity-50"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">Ghi chú BH (tùy chọn)</label>
+                          <input
+                            value={variant.warrantyTerms}
+                            onChange={(e) =>
+                              updateVariantRow(variant.localKey, { warrantyTerms: e.target.value })
+                            }
+                            placeholder="Để trống sẽ dùng điều kiện BH chung"
+                            className="input-field"
+                          />
+                        </div>
+                        <div className="flex items-center gap-3 pb-1.5 text-xs">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-zinc-300">
+                            <input
+                              type="radio"
+                              name="default-variant"
+                              checked={variant.isDefault}
+                              onChange={() => updateVariantRow(variant.localKey, { isDefault: true, isActive: true })}
+                            />
+                            Mặc định
+                          </label>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-zinc-300">
+                            <input
+                              type="checkbox"
+                              checked={variant.isActive}
+                              onChange={(e) =>
+                                updateVariantRow(variant.localKey, {
+                                  isActive: e.target.checked,
+                                  isDefault: e.target.checked ? variant.isDefault : false,
+                                })
+                              }
+                            />
+                            Hiện
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <label className="flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
               <input
                 type="checkbox"

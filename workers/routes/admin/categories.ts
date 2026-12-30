@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../../types.ts';
 import { createId } from '../../lib/ids.ts';
 import { recordAuditLog } from '../../services/audit.ts';
+import { normalizeLogoUrl } from './media.ts';
 
 export const adminCategoryRoutes = new Hono<AppEnv>();
 
@@ -10,6 +11,7 @@ const categorySchema = z.object({
   slug: z.string().min(2).max(80),
   name: z.string().min(2).max(120),
   description: z.string().max(400).default(''),
+  logoUrl: z.string().max(400).optional(),
   defaultMarginPct: z.number().min(0).max(500).nullable().optional(),
   sortOrder: z.number().int().min(0).max(1000).optional(),
   isActive: z.boolean().default(true),
@@ -33,6 +35,7 @@ adminCategoryRoutes.get('/', async (c) => {
       slug: cat.slug,
       name: cat.name,
       description: cat.description ?? '',
+      logoUrl: String(cat.logo_url ?? ''),
       defaultMarginPct: cat.default_margin_pct,
       sortOrder: Number(cat.sort_order ?? 0),
       isActive: cat.is_active === 1,
@@ -94,6 +97,10 @@ adminCategoryRoutes.post('/', async (c) => {
   const d = parsed.data;
   const cleanSlug = d.slug.trim();
   const cleanName = d.name.trim();
+  const cleanLogoUrl = d.logoUrl !== undefined ? normalizeLogoUrl(d.logoUrl) : '';
+  if (cleanLogoUrl === null) {
+    return c.json({ error: 'Invalid logo URL' }, 400);
+  }
 
   const dup = await c.env.DB.prepare('SELECT id FROM categories WHERE slug = ?1')
     .bind(cleanSlug)
@@ -113,14 +120,15 @@ adminCategoryRoutes.post('/', async (c) => {
   const id = createId('cat');
   const nowMs = Date.now();
   await c.env.DB.prepare(
-    `INSERT INTO categories (id, slug, name, description, default_margin_pct, sort_order, is_active, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`,
+    `INSERT INTO categories (id, slug, name, description, logo_url, default_margin_pct, sort_order, is_active, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)`,
   )
     .bind(
       id,
       cleanSlug,
       cleanName,
       d.description.trim(),
+      cleanLogoUrl,
       d.defaultMarginPct ?? null,
       sortOrder,
       d.isActive ? 1 : 0,
@@ -157,6 +165,10 @@ adminCategoryRoutes.put('/:id', async (c) => {
     return c.json({ error: 'Invalid category update', issues: parsed.error.issues }, 400);
   }
   const d = parsed.data;
+  const cleanLogoUrl = d.logoUrl !== undefined ? normalizeLogoUrl(d.logoUrl) : null;
+  if (d.logoUrl !== undefined && cleanLogoUrl === null) {
+    return c.json({ error: 'Invalid logo URL' }, 400);
+  }
   const cleanSlug = d.slug?.trim();
   if (cleanSlug) {
     const dup = await c.env.DB.prepare('SELECT id FROM categories WHERE slug = ?1 AND id != ?2')
@@ -173,16 +185,18 @@ adminCategoryRoutes.put('/:id', async (c) => {
      SET slug = COALESCE(?1, slug),
          name = COALESCE(?2, name),
          description = COALESCE(?3, description),
-         default_margin_pct = CASE WHEN ?4 = 1 THEN ?5 ELSE default_margin_pct END,
-         sort_order = COALESCE(?6, sort_order),
-         is_active = COALESCE(?7, is_active),
-         updated_at = ?8
-     WHERE id = ?9`,
+         logo_url = COALESCE(?4, logo_url),
+         default_margin_pct = CASE WHEN ?5 = 1 THEN ?6 ELSE default_margin_pct END,
+         sort_order = COALESCE(?7, sort_order),
+         is_active = COALESCE(?8, is_active),
+         updated_at = ?9
+     WHERE id = ?10`,
   )
     .bind(
       cleanSlug ?? null,
       d.name?.trim() ?? null,
       d.description === undefined ? null : d.description.trim(),
+      cleanLogoUrl,
       d.defaultMarginPct !== undefined ? 1 : 0,
       d.defaultMarginPct ?? null,
       d.sortOrder ?? null,
