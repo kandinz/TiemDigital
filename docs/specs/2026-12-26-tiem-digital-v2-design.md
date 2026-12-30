@@ -41,7 +41,7 @@ Quyền `admin` lấy từ hub, không sửa được ở web này.
 
 ## Đặt hàng và thanh toán
 
-Mỗi đơn có `idempotencyKey` do trình duyệt tạo. Gửi lại cùng khóa thì nhận lại đơn cũ.
+Mỗi đơn có `idempotencyKey` do trình duyệt tạo. Gửi lại cùng khóa thì nhận lại đơn cũ. Trang mua hàng giữ nguyên khóa khi khách bấm lại với cùng nội dung, nên mất mạng rồi bấm lại không tạo thêm đơn.
 
 | Cách trả | Diễn biến |
 | --- | --- |

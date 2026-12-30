@@ -61,7 +61,7 @@ export interface RequestKey {
 
 /**
  * Khóa chống trùng cho một biểu mẫu: gửi lại cùng nội dung thì giữ nguyên khóa để máy chủ nhận ra,
- * nội dung khác thì đổi khóa. Gọi `reset` sau khi thành công để lần sau là một yêu cầu mới.
+ * nội dung khác thì đổi khóa. Biểu mẫu vẫn mở sau khi thành công thì gọi `reset` để lần sau là một yêu cầu mới.
  */
 export function createRequestKey(prefix: string): RequestKey {
   let last: { content: string; key: string } | null = null;

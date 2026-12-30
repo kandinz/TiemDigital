@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, QrCode, ShieldCheck, Wallet, XCircle } from 'lucide-react';
-import { apiRequest, generateIdempotencyKey } from '../lib/api.ts';
+import { apiRequest, createRequestKey } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { FULFILLMENT_LABELS, formatVnd, formatWarrantySummary } from '../lib/format.ts';
 import { Link, useRouter } from '../lib/router.tsx';
@@ -49,6 +49,8 @@ export function ProductDetailPage({ slug }: { slug: string }) {
   const [customerInput, setCustomerInput] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'wallet' | 'bank_qr'>('bank_qr');
   const [submitting, setSubmitting] = useState(false);
+  // Khách có thể bấm lại khi mất mạng dù đơn đã tạo xong, nên khóa chỉ đổi khi nội dung đơn đổi hoặc khi mở lại trang.
+  const [requestKey] = useState(() => createRequestKey('ord'));
 
   useEffect(() => {
     setLoading(true);
@@ -88,7 +90,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
   const canPurchase = isActive && product.inStock;
 
   const handleCheckout = async () => {
-    if (!canPurchase) return;
+    if (!canPurchase || submitting) return;
     if (!user) {
       navigate('/auth');
       return;
@@ -99,23 +101,23 @@ export function ProductDetailPage({ slug }: { slug: string }) {
     }
     setSubmitting(true);
     setError(null);
+    const order = {
+      items: [
+        {
+          productId: product.id,
+          ...(selectedVariant ? { variantId: selectedVariant.id } : {}),
+          quantity,
+          customerInputValue: customerInput.trim() || undefined,
+        },
+      ],
+      paymentMethod,
+    };
     try {
       const res = await apiRequest<{
         order: { id: string; paymentIntent: { id: string } | null };
       }>('/api/orders', {
         method: 'POST',
-        body: JSON.stringify({
-          items: [
-            {
-              productId: product.id,
-              ...(selectedVariant ? { variantId: selectedVariant.id } : {}),
-              quantity,
-              customerInputValue: customerInput.trim() || undefined,
-            },
-          ],
-          paymentMethod,
-          idempotencyKey: generateIdempotencyKey('ord'),
-        }),
+        body: JSON.stringify({ ...order, idempotencyKey: requestKey.keyFor(order) }),
       });
       await refreshMe();
       if (paymentMethod === 'bank_qr' && res.order.paymentIntent?.id) {

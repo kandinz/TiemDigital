@@ -216,6 +216,17 @@ describe('Bank transfers through the shared hub', () => {
     expect(await countRows('orders')).toBe(0);
   });
 
+  it('returns the same order and payment when the customer sends the same checkout again', async () => {
+    const first = await buy('lost_response_key');
+    const again = await order('lost_response_key');
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({
+      replayed: true,
+      order: { id: first.id, paymentIntent: { id: first.paymentIntent.id } },
+    });
+    expect(await countRows('orders')).toBe(1);
+  });
+
   it('gives the amount back when a double click creates only one order', async () => {
     const responses = await Promise.all([order('double_click_1'), order('double_click_1')]);
     expect(responses.map((r) => r.status).sort()).toEqual([200, 201]);
