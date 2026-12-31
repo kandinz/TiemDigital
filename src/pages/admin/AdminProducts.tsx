@@ -254,7 +254,6 @@ export function AdminProducts() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [linkSupplierEnabled, setLinkSupplierEnabled] = useState(false);
   const [formOffers, setFormOffers] = useState<LinkedOfferDraft[]>([]);
-  const [autoFilledFrom, setAutoFilledFrom] = useState<string | null>(null);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminProduct | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -389,7 +388,6 @@ export function AdminProducts() {
     });
     setLinkSupplierEnabled(false);
     setFormOffers([]);
-    setAutoFilledFrom(null);
     setFormOpen(true);
   };
 
@@ -430,7 +428,6 @@ export function AdminProducts() {
     });
     setLinkSupplierEnabled(p.offers.length > 0);
     setFormOffers(toLinkedOfferDrafts(p.offers));
-    setAutoFilledFrom(null);
     setFormOpen(true);
   };
 
@@ -472,8 +469,7 @@ export function AdminProducts() {
         saleStatus: !source.available && !hasBackupInStock ? 'out_of_stock' : 'active',
       };
     });
-    setAutoFilledFrom(`${source.supplierName} — ${source.name}`);
-    showToast('Đã điền thông tin từ NCC. Bạn có thể sửa lại tên, mô tả hoặc giá hiển thị.');
+    showToast('Đã điền thông tin từ NCC.');
   };
 
   const handleApplyDraftOfferToForm = (
@@ -1061,26 +1057,15 @@ export function AdminProducts() {
           <form onSubmit={handleSave} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div className="space-y-3 rounded-2xl border border-cyan-500/25 bg-cyan-500/[0.04] p-4 sm:col-span-2 dark:border-cyan-400/25 dark:bg-cyan-400/[0.05]">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
-                    Liên kết sản phẩm nhà cung cấp
-                  </h3>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Duyệt sản phẩm từ tất cả nhà cung cấp, tự động điền thông tin hiển thị, theo dõi tồn kho NCC, giá USD gốc và gắn nguồn dự phòng khi nguồn chính hết hàng.
-                  </p>
-                </div>
+                <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                  Liên kết sản phẩm nhà cung cấp
+                </h3>
                 <Switch
                   checked={linkSupplierEnabled}
                   label="Bật liên kết sản phẩm nhà cung cấp"
                   onChange={handleToggleLinkSupplier}
                 />
               </div>
-
-              {autoFilledFrom && linkSupplierEnabled && (
-                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200">
-                  Đã tự động điền từ <strong>{autoFilledFrom}</strong>. Bạn hoàn toàn có thể chỉnh sửa lại tên sản phẩm, slug, mô tả hoặc giá bán hiển thị cho khách hàng ở bên dưới.
-                </div>
-              )}
 
               {linkSupplierEnabled && (
                 <SupplierOfferLinker
@@ -1314,14 +1299,9 @@ export function AdminProducts() {
             </div>
             <div className="space-y-3 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 sm:col-span-2 dark:border-zinc-800 dark:bg-zinc-950/50">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
-                    Biến thể &amp; gói bảo hành (tùy chọn)
-                  </h3>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    VD: BH 1 Tuần = 199.000₫, BH 1 Tháng = 299.000₫. Khi có biến thể, giá và thời hạn bảo hành sẽ tự lấy theo gói khách chọn.
-                  </p>
-                </div>
+                <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                  Biến thể &amp; gói bảo hành (tùy chọn)
+                </h3>
                 <button
                   type="button"
                   onClick={addVariantRow}
@@ -1331,11 +1311,7 @@ export function AdminProducts() {
                 </button>
               </div>
 
-              {form.variants.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-zinc-300 px-3 py-3 text-center text-xs text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-                  Chưa có biến thể nào — sản phẩm sẽ dùng giá bán và bảo hành mặc định ở trên.
-                </p>
-              ) : (
+              {form.variants.length > 0 && (
                 <div className="space-y-2.5">
                   {form.variants.map((variant) => (
                     <div

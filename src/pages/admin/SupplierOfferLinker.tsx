@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   SUPPLIER_BADGE_DOT_CLASSES,
+  formatOriginalBalance,
   formatOriginalPrice,
   formatRelativeTime,
   formatVnd,
@@ -28,6 +29,39 @@ export interface SupplierLiteOption {
   name: string;
   hasApiKey: boolean;
   badgeColor?: string | null;
+  balanceVnd?: number;
+  balanceOriginal?: number | null;
+  balanceCurrency?: string | null;
+  supportsBalance?: boolean;
+  lastSyncedAt?: number | null;
+}
+
+/** Định dạng nhãn nhà cung cấp kèm số dư trong danh sách chọn. */
+function formatSupplierOptionLabel(s: SupplierLiteOption): string {
+  if (!s.hasApiKey) return `${s.name} (Chưa key)`;
+  if (s.supportsBalance === false) return `${s.name} (Không hỗ trợ số dư)`;
+  if (s.lastSyncedAt === null || s.lastSyncedAt === undefined) return `${s.name} (Chưa đồng bộ)`;
+  const orig = formatOriginalBalance(s.balanceOriginal, s.balanceCurrency);
+  return `${s.name} — ${formatVnd(s.balanceVnd ?? 0)}${orig ? ` (${orig})` : ''}`;
+}
+
+/** Định dạng nhãn ngắn số dư ví của nhà cung cấp. */
+function formatSupplierBalanceTag(
+  s: SupplierLiteOption | undefined,
+): { text: string; positive: boolean } | null {
+  if (!s) return null;
+  if (s.supportsBalance === false) {
+    return { text: 'Không hỗ trợ số dư', positive: false };
+  }
+  if (s.lastSyncedAt === null || s.lastSyncedAt === undefined) {
+    return { text: 'Chưa đồng bộ', positive: false };
+  }
+  const vnd = s.balanceVnd ?? 0;
+  const orig = formatOriginalBalance(s.balanceOriginal, s.balanceCurrency);
+  return {
+    text: `Ví: ${formatVnd(vnd)}${orig ? ` (${orig})` : ''}`,
+    positive: vnd > 0,
+  };
 }
 
 export interface LinkedOfferDraft {
@@ -201,6 +235,11 @@ export function SupplierOfferLinker({
     originalCurrency: 'USD',
   });
 
+  const supplierMap = useMemo(
+    () => new Map(suppliers.map((s) => [s.id, s])),
+    [suppliers],
+  );
+
   const linkedIndexMap = useMemo(() => {
     const map = new Map<string, number>();
     offers.forEach((offer, idx) => {
@@ -297,14 +336,11 @@ export function SupplierOfferLinker({
           <div className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
             Nguồn đã liên kết ({offers.length})
           </div>
-          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            #1 là nguồn chính; #2+ là dự phòng khi nguồn trước hết hàng.
-          </span>
         </div>
 
         {offers.length === 0 ? (
           <div className="rounded-xl border border-dashed border-zinc-300 bg-white/70 px-3.5 py-3 text-center text-xs text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-400">
-            Chưa gắn sản phẩm NCC nào. Chọn từ danh sách bên dưới để liên kết và tự động điền thông tin.
+            Chưa gắn nguồn NCC nào.
           </div>
         ) : (
           <div className="divide-y divide-zinc-200 overflow-hidden rounded-xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
@@ -313,6 +349,7 @@ export function SupplierOfferLinker({
                 SUPPLIER_BADGE_DOT_CLASSES[offer.supplierBadgeColor ?? ''] ?? 'bg-cyan-500';
               const origLabel = formatOriginalPrice(offer.originalPrice, offer.originalCurrency);
               const isPrimary = idx === 0;
+              const balanceTag = formatSupplierBalanceTag(supplierMap.get(offer.supplierId));
               return (
                 <div
                   key={`${offer.supplierId}::${offer.externalProductId}`}
@@ -334,6 +371,17 @@ export function SupplierOfferLinker({
                         {offer.supplierName}
                       </span>
                       <SupplierStockBadge stockCount={offer.stockCount} />
+                      {balanceTag && (
+                        <span
+                          className={`font-mono-num text-[11px] font-medium ${
+                            balanceTag.positive
+                              ? 'text-emerald-700 dark:text-emerald-300'
+                              : 'text-zinc-500 dark:text-zinc-400'
+                          }`}
+                        >
+                          {balanceTag.text}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
                       <span className="font-medium text-zinc-700 dark:text-zinc-300">
@@ -417,7 +465,7 @@ export function SupplierOfferLinker({
       </div>
 
       <div className="space-y-2.5 border-t border-zinc-200/80 pt-3 dark:border-zinc-800">
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[200px_1fr_auto_auto]">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[260px_1fr_auto_auto]">
           <select
             value={supplierFilter}
             onChange={(e) => setSupplierFilter(e.target.value)}
@@ -426,7 +474,7 @@ export function SupplierOfferLinker({
             <option value="ALL">Tất cả nhà cung cấp ({suppliers.length})</option>
             {suppliers.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name} ({s.hasApiKey ? 'Có key' : 'Chưa key'})
+                {formatSupplierOptionLabel(s)}
               </option>
             ))}
           </select>
@@ -464,13 +512,13 @@ export function SupplierOfferLinker({
         {catalog.loaded && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
             <span>
-              Hiển thị <strong className="font-mono-num text-zinc-800 dark:text-zinc-200">{filteredItems.length}</strong> /{' '}
-              <strong className="font-mono-num">{catalog.items.length}</strong> sản phẩm từ{' '}
+              <strong className="font-mono-num text-zinc-800 dark:text-zinc-200">{filteredItems.length}</strong> /{' '}
+              <strong className="font-mono-num">{catalog.items.length}</strong> SP ·{' '}
               <strong className="font-mono-num">
                 {catalog.succeededSuppliers}/{catalog.totalSuppliers}
               </strong>{' '}
-              NCC · Còn hàng, giá rẻ nhất xếp trước
-              {catalog.usdVndRate > 0 && ` · Tỷ giá: 1 USD ≈ ${formatVnd(catalog.usdVndRate)}`}
+              NCC
+              {catalog.usdVndRate > 0 && ` · 1 USD ≈ ${formatVnd(catalog.usdVndRate)}`}
             </span>
             {catalog.failedSuppliers.length > 0 && (
               <button
@@ -540,6 +588,8 @@ export function SupplierOfferLinker({
                         : null,
                   );
 
+                  const balanceTag = formatSupplierBalanceTag(supplierMap.get(item.supplierId));
+
                   return (
                     <tr
                       key={key}
@@ -554,6 +604,17 @@ export function SupplierOfferLinker({
                             {item.supplierName}
                           </span>
                         </div>
+                        {balanceTag && (
+                          <div
+                            className={`mt-0.5 pl-3.5 font-mono-num text-[11px] ${
+                              balanceTag.positive
+                                ? 'font-medium text-emerald-700 dark:text-emerald-300'
+                                : 'text-zinc-500 dark:text-zinc-400'
+                            }`}
+                          >
+                            {balanceTag.text}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         <div className="font-medium text-zinc-950 dark:text-zinc-100">{item.name}</div>
@@ -620,7 +681,7 @@ export function SupplierOfferLinker({
           </div>
         ) : (
           <div className="rounded-xl border border-dashed border-zinc-300 bg-white/70 px-4 py-4 text-center text-xs text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-400">
-            Bấm <strong>Tải tất cả NCC</strong> để duyệt sản phẩm từ mọi nhà cung cấp.
+            Bấm <strong>Tải tất cả NCC</strong> để xem danh sách.
           </div>
         )}
 
@@ -631,7 +692,7 @@ export function SupplierOfferLinker({
             className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
           >
             {manualOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-            Nhập thủ công ID sản phẩm NCC (khi API tạm lỗi)
+            Nhập thủ công ID NCC
           </button>
           {manualOpen && (
             <div className="mt-2 grid grid-cols-1 gap-2 rounded-xl border border-zinc-200 bg-white p-2.5 sm:grid-cols-[1.2fr_1fr_1.2fr_90px_90px_70px_auto] dark:border-zinc-800 dark:bg-zinc-900">
@@ -642,7 +703,7 @@ export function SupplierOfferLinker({
               >
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {formatSupplierOptionLabel(s)}
                   </option>
                 ))}
               </select>
