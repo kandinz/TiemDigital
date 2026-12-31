@@ -2,8 +2,11 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../types.ts';
 import { fetchHubProfile, HUB_PAGES, hubPageUrl, isHubReady, isSignedByHub } from '../lib/hub.ts';
+import { claimAndFulfillPaidOrder } from '../services/orders.ts';
 import { settlePayment } from '../services/payments.ts';
 import { saveHubProfile, userExists } from '../services/users.ts';
+
+const HUB_EVENT_FULFILL_WAIT_MS = 8_000;
 
 /** Phần nối với trung tâm tài khoản và thanh toán, không cần phiên đăng nhập của web này. */
 export const hubRoutes = new Hono<AppEnv>();
@@ -36,7 +39,28 @@ hubRoutes.post('/events', async (c) => {
   if (!(await userExists(c.env.DB, event.data.userId))) {
     await saveHubProfile(c.env.DB, await fetchHubProfile(c.env, event.data.userId), nowMs);
   }
-  await settlePayment(c.env.DB, event.data, nowMs);
+  const { paidOrderId } = await settlePayment(c.env.DB, event.data, nowMs);
+  if (paidOrderId) {
+    const fulfillmentTask = claimAndFulfillPaidOrder(c.env, paidOrderId, nowMs);
+    try {
+      c.executionCtx.waitUntil(fulfillmentTask);
+    } catch {
+      void fulfillmentTask;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        fulfillmentTask,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, HUB_EVENT_FULFILL_WAIT_MS);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
+  }
   return c.json({ ok: true });
 });
 

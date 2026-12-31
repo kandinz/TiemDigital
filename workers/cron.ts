@@ -34,7 +34,7 @@ async function runDailyJobs(env: Env, nowMs: number): Promise<void> {
 
 /**
  * Định tuyến 2 lịch cron:
- * - Mỗi phút (* * * * *): giao các đơn vừa nhận tiền, hết hạn phiếu quá 15 phút, dò đơn NCC đang xử lý.
+ * - Mỗi phút (* * * * *): giao các đơn vừa nhận tiền, hết hạn phiếu quá 15 phút và tự hủy đơn chưa thanh toán tương ứng, dò đơn NCC đang xử lý.
  * - Mỗi 15 phút (*\/15 * * * *): đồng bộ giá vốn NCC; lượt 02:00 UTC làm thêm việc hằng ngày, vì tài khoản Cloudflare
  *   miễn phí chỉ có 5 lịch cho mọi Worker nên không dành riêng một lịch cho nó.
  */

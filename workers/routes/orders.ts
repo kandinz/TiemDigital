@@ -2,7 +2,13 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../types.ts';
 import { requireAuth } from '../lib/auth.ts';
-import { createOrder, toCustomerOrderDetail, type OrderRow } from '../services/orders.ts';
+import {
+  claimAndFulfillPaidOrder,
+  createOrder,
+  toCustomerOrderDetail,
+  type OrderRow,
+} from '../services/orders.ts';
+import { expireOverdueOrderById, expireOverdueOrdersForUser } from '../services/payments.ts';
 
 export const orderRoutes = new Hono<AppEnv>();
 
@@ -51,6 +57,7 @@ orderRoutes.post('/', async (c) => {
 
 orderRoutes.get('/', async (c) => {
   const user = c.get('user')!;
+  await expireOverdueOrdersForUser(c.env.DB, user.id);
   const rows = await c.env.DB.prepare(
     `SELECT id, order_code, status, payment_method, payment_status,
             total_vnd, paid_at, delivered_at, created_at
@@ -89,6 +96,18 @@ orderRoutes.get('/:id', async (c) => {
   if (order.user_id !== user.id && user.role !== 'admin') {
     return c.json({ error: 'Forbidden' }, 403);
   }
-  const detail = await toCustomerOrderDetail(c.env, order);
+  let currentOrder = order;
+  if (currentOrder.status === 'pending_payment' && currentOrder.payment_status === 'unpaid') {
+    const cancelled = await expireOverdueOrderById(c.env.DB, currentOrder.id);
+    if (cancelled) {
+      currentOrder = { ...currentOrder, status: 'cancelled' };
+    }
+  } else if (currentOrder.payment_status === 'paid' && currentOrder.fulfillment_due === 1) {
+    await claimAndFulfillPaidOrder(c.env, currentOrder.id);
+    currentOrder =
+      (await c.env.DB.prepare('SELECT * FROM orders WHERE id = ?1').bind(id).first<OrderRow>()) ??
+      currentOrder;
+  }
+  const detail = await toCustomerOrderDetail(c.env, currentOrder);
   return c.json({ order: detail });
 });

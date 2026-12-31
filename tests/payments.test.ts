@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleScheduledCron } from '../workers/cron.ts';
 import { encryptSecret } from '../workers/lib/crypto.ts';
 import type { PaymentEvent } from '../workers/routes/hub.ts';
+import { ensurePaidOrderFulfilledAndCheckReadiness } from '../workers/services/orders.ts';
 import { getWalletBalance, reconcileWallets } from '../workers/services/wallet.ts';
 import { Browser, send } from './helpers/client.ts';
 import { FakeHub, signEvent } from './helpers/fakeHub.ts';
+import { withLatency } from './helpers/mockD1.ts';
 import { createTestContext, type TestContext } from './helpers/testEnv.ts';
 
 const PRODUCT = 'prod_chatgpt_plus';
@@ -111,14 +113,31 @@ describe('Bank transfers through the shared hub', () => {
     const event = eventFor(bought.paymentIntent);
     await Promise.all([notify(event), notify(event)]);
     await notify(event);
-    expect(await readOrder(bought.id)).toEqual({ status: 'preparing', payment_status: 'paid', fulfillment_due: 1 });
+    expect(await readOrder(bought.id)).toEqual({ status: 'delivered', payment_status: 'paid', fulfillment_due: 0 });
     expect(await readIntent(bought.paymentIntent.id)).toBe('matched');
+    expect(await countRows('delivered_items')).toBe(1);
+    expect(await countRows('bank_inbox')).toBe(1);
+    expect(await getWalletBalance(ctx.env.DB, 'u1')).toBe(0);
+
+    const matchedView = await browser.send(`/api/payments/intents/${bought.paymentIntent.id}`);
+    expect(await matchedView.json()).toMatchObject({
+      paymentIntent: {
+        status: 'matched',
+        orderStatus: 'delivered',
+        fulfillmentReady: true,
+      },
+    });
+    const orderDetail = await browser.send(`/api/orders/${bought.id}`);
+    expect(await orderDetail.json()).toMatchObject({
+      order: {
+        status: 'delivered',
+        items: [{ deliveredUnits: [{ payload: 'acc@mail.test|pass' }] }],
+      },
+    });
 
     await Promise.all([runCron(), runCron()]);
     expect(await readOrder(bought.id)).toEqual({ status: 'delivered', payment_status: 'paid', fulfillment_due: 0 });
     expect(await countRows('delivered_items')).toBe(1);
-    expect(await countRows('bank_inbox')).toBe(1);
-    expect(await getWalletBalance(ctx.env.DB, 'u1')).toBe(0);
   });
 
   it('credits the full top-up amount once', async () => {
@@ -169,18 +188,132 @@ describe('Bank transfers through the shared hub', () => {
     expect(await countRows('bank_inbox')).toBe(2);
   });
 
-  it('settles an expired order when an admin assigns late money, with the extra in the wallet', async () => {
+  it('auto-cancels an expired order and credits late assigned money to the wallet', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
+    await addStock('stk_late');
     const bought = await buy();
     vi.setSystemTime(Date.now() + 20 * 60_000);
     const view = await browser.send(`/api/payments/intents/${bought.paymentIntent.id}`);
     expect(await view.json()).toMatchObject({ paymentIntent: { status: 'expired' } });
+    expect(await readOrder(bought.id)).toEqual({
+      status: 'cancelled',
+      payment_status: 'unpaid',
+      fulfillment_due: 0,
+    });
     await runCron();
     expect(await readIntent(bought.paymentIntent.id)).toBe('expired');
+    expect(await readOrder(bought.id)).toEqual({
+      status: 'cancelled',
+      payment_status: 'unpaid',
+      fulfillment_due: 0,
+    });
 
-    await pay(bought.paymentIntent, { type: 'assigned', amount: bought.paymentIntent.payableVnd + 5_000 });
-    expect(await readOrder(bought.id)).toMatchObject({ payment_status: 'paid', fulfillment_due: 1 });
+    const lateAmount = bought.paymentIntent.payableVnd + 5_000;
+    await pay(bought.paymentIntent, { type: 'assigned', amount: lateAmount });
+    expect(await readOrder(bought.id)).toEqual({
+      status: 'cancelled',
+      payment_status: 'unpaid',
+      fulfillment_due: 0,
+    });
+    expect(await countRows('delivered_items')).toBe(0);
+    expect(await getWalletBalance(ctx.env.DB, 'u1')).toBe(lateAmount);
+    expect(await reconcileWallets(ctx.env.DB)).toMatchObject({ ok: true });
+  });
+
+  it('delivers an active order when overpaid and credits the extra amount to the wallet', async () => {
+    await addStock('stk_overpay');
+    const bought = await buy('overpay_active');
+    await pay(bought.paymentIntent, { amount: bought.paymentIntent.payableVnd + 5_000 });
+    expect(await readOrder(bought.id)).toEqual({
+      status: 'delivered',
+      payment_status: 'paid',
+      fulfillment_due: 0,
+    });
+    expect(await countRows('delivered_items')).toBe(1);
     expect(await getWalletBalance(ctx.env.DB, 'u1')).toBe(5_000);
+  });
+
+  it('cron auto-cancels both newly overdue and legacy stuck orders while leaving active and paid orders untouched', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await addStock('stk_cron_paid');
+
+    const overdue = await buy('cron_overdue_1');
+    const legacy = await buy('cron_legacy_1');
+    const paid = await buy('cron_paid_1');
+    await pay(paid.paymentIntent);
+
+    await ctx.env.DB.prepare(`UPDATE payment_intents SET status = 'expired' WHERE id = ?1`)
+      .bind(legacy.paymentIntent.id)
+      .run();
+
+    vi.setSystemTime(Date.now() + 20 * 60_000);
+    const fresh = await buy('cron_fresh_1');
+
+    await runCron();
+
+    expect(await readIntent(overdue.paymentIntent.id)).toBe('expired');
+    expect(await readOrder(overdue.id)).toMatchObject({ status: 'cancelled', payment_status: 'unpaid' });
+    expect(await readIntent(legacy.paymentIntent.id)).toBe('expired');
+    expect(await readOrder(legacy.id)).toMatchObject({ status: 'cancelled', payment_status: 'unpaid' });
+    expect(await readIntent(fresh.paymentIntent.id)).toBe('pending');
+    expect(await readOrder(fresh.id)).toMatchObject({ status: 'pending_payment', payment_status: 'unpaid' });
+    expect(await readOrder(paid.id)).toMatchObject({ status: 'delivered', payment_status: 'paid' });
+  });
+
+  it('lazily cancels overdue unpaid orders on read endpoints without running cron', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    hub.addUser('boss', { role: 'admin' });
+    const admin = new Browser(ctx);
+    await admin.signIn(hub, 'boss');
+
+    const viaList = await buy('lazy_list');
+    const viaDetail = await buy('lazy_detail');
+    const viaIntent = await buy('lazy_intent');
+    const viaAdmin = await buy('lazy_admin');
+
+    vi.setSystemTime(Date.now() + 20 * 60_000);
+
+    const detailBody = (await (await browser.send(`/api/orders/${viaDetail.id}`)).json()) as {
+      order: { status: string; paymentIntent: { status: string } };
+    };
+    expect(detailBody.order.status).toBe('cancelled');
+    expect(detailBody.order.paymentIntent.status).toBe('expired');
+    expect(await readOrder(viaDetail.id)).toMatchObject({ status: 'cancelled' });
+
+    const intentBody = (await (await browser.send(`/api/payments/intents/${viaIntent.paymentIntent.id}`)).json()) as {
+      paymentIntent: { status: string };
+    };
+    expect(intentBody.paymentIntent.status).toBe('expired');
+    expect(await readOrder(viaIntent.id)).toMatchObject({ status: 'cancelled' });
+
+    const listBody = (await (await browser.send('/api/orders')).json()) as {
+      orders: Array<{ id: string; status: string }>;
+    };
+    expect(listBody.orders.find((o) => o.id === viaList.id)?.status).toBe('cancelled');
+    expect(await readOrder(viaList.id)).toMatchObject({ status: 'cancelled' });
+
+    const adminListBody = (await (await admin.send('/api/admin/orders')).json()) as {
+      orders: Array<{ id: string; status: string }>;
+    };
+    expect(adminListBody.orders.find((o) => o.id === viaAdmin.id)?.status).toBe('cancelled');
+    expect(await readOrder(viaAdmin.id)).toMatchObject({ status: 'cancelled' });
+  });
+
+  it('expires overdue wallet_topup intents and still credits full originalVnd on late assignment', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const response = await browser.sendJson('POST', '/api/wallet/topup', { amountVnd: 100_000 });
+    expect(response.status).toBe(201);
+    const { paymentIntent: intent } = (await response.json()) as {
+      paymentIntent: { id: string; payableVnd: number };
+    };
+
+    vi.setSystemTime(Date.now() + 20 * 60_000);
+    await runCron();
+    expect(await readIntent(intent.id)).toBe('expired');
+
+    await pay(intent, { type: 'assigned' });
+    expect(await getWalletBalance(ctx.env.DB, 'u1')).toBe(100_000);
+    expect(await reconcileWallets(ctx.env.DB)).toMatchObject({ ok: true });
   });
 
   it('puts money that pays no order into the wallet', async () => {
@@ -264,12 +397,129 @@ describe('Bank transfers through the shared hub', () => {
 
   it('warns the admin when a paid order cannot be delivered, and does not buy again', async () => {
     const bought = await buy();
-    await pay(bought.paymentIntent);
     await ctx.env.DB.prepare('ALTER TABLE stock_items RENAME TO stock_items_gone').run();
-    await runCron();
+    await pay(bought.paymentIntent);
+    expect(await readOrder(bought.id)).toMatchObject({ payment_status: 'paid', fulfillment_due: 0 });
     expect(ctx.alerts.filter((a) => a.includes('Đã nhận tiền nhưng giao hàng lỗi'))).toHaveLength(1);
     await runCron();
     expect(ctx.alerts).toHaveLength(1);
+  });
+
+  it('delivers once through fallback endpoints and cron when fulfillment_due stays 1', async () => {
+    await addStock('stk_fallback_1');
+    await addStock('stk_fallback_2');
+    const bought = await buy('fallback_due_order');
+    const now = Date.now();
+    await ctx.env.DB.prepare(
+      `UPDATE payment_intents SET status = 'matched', updated_at = ?1 WHERE id = ?2`,
+    )
+      .bind(now, bought.paymentIntent.id)
+      .run();
+    await ctx.env.DB.prepare(
+      `UPDATE orders SET payment_status = 'paid', status = 'preparing', paid_at = ?1, fulfillment_due = 1, updated_at = ?1 WHERE id = ?2`,
+    )
+      .bind(now, bought.id)
+      .run();
+
+    const latentCtx: TestContext = { ...ctx, env: { ...ctx.env, DB: withLatency(ctx.env.DB) } };
+    const latentBrowser = new Browser(latentCtx);
+    for (const [name, value] of browser.cookies) {
+      latentBrowser.cookies.set(name, value);
+    }
+
+    const [intentRes, orderRes] = await Promise.all([
+      latentBrowser.send(`/api/payments/intents/${bought.paymentIntent.id}`),
+      latentBrowser.send(`/api/orders/${bought.id}`),
+      handleScheduledCron(latentCtx.env, EVERY_MINUTE, now),
+    ]);
+    expect(intentRes.status).toBe(200);
+    expect(orderRes.status).toBe(200);
+    expect(await readOrder(bought.id)).toEqual({
+      status: 'delivered',
+      payment_status: 'paid',
+      fulfillment_due: 0,
+    });
+    expect(await countRows('delivered_items')).toBe(1);
+  });
+
+  it('reports fulfillmentReady accurately while a paid order is still preparing', async () => {
+    const now = Date.now();
+    const bought = await buy('readiness_order');
+    await ctx.env.DB.prepare(
+      `UPDATE orders SET payment_status = 'paid', status = 'preparing', paid_at = ?1, fulfillment_due = 0, updated_at = ?1 WHERE id = ?2`,
+    )
+      .bind(now, bought.id)
+      .run();
+
+    expect(await ensurePaidOrderFulfilledAndCheckReadiness(ctx.env, bought.id, now + 1_000)).toEqual({
+      orderStatus: 'preparing',
+      fulfillmentReady: false,
+    });
+    expect(await ensurePaidOrderFulfilledAndCheckReadiness(ctx.env, bought.id, now + 16_000)).toEqual({
+      orderStatus: 'preparing',
+      fulfillmentReady: true,
+    });
+
+    await ctx.seedSupplier({ id: 'sup_ready', code: 'sup_ready', adapterKey: 'mock_ready' });
+    await ctx.seedOffer({
+      id: 'offer_ready',
+      productId: PRODUCT,
+      supplierId: 'sup_ready',
+      externalProductId: 'ext_1',
+      priority: 1,
+      costVnd: 100_000,
+    });
+    const itemId = await ctx.env.DB.prepare('SELECT id FROM order_items WHERE order_id = ?1')
+      .bind(bought.id)
+      .first<string>('id');
+    await ctx.env.DB.prepare(
+      `INSERT INTO supplier_purchases (
+        id, order_id, order_item_id, offer_id, supplier_id, purchase_key,
+        external_product_id, quantity_requested, quantity_delivered, unit_cost_vnd,
+        total_cost_vnd, status, retry_count, created_at, updated_at
+      ) VALUES ('pur_ready', ?1, ?2, 'offer_ready', 'sup_ready', 'pk_ready', 'ext_1', 1, 0, 100000, 0, 'pending_call', 0, ?3, ?3)`,
+    )
+      .bind(bought.id, itemId, now)
+      .run();
+    expect(await ensurePaidOrderFulfilledAndCheckReadiness(ctx.env, bought.id, now + 2_000)).toEqual({
+      orderStatus: 'preparing',
+      fulfillmentReady: false,
+    });
+
+    await ctx.env.DB.prepare(`UPDATE supplier_purchases SET status = 'processing' WHERE id = 'pur_ready'`).run();
+    expect(await ensurePaidOrderFulfilledAndCheckReadiness(ctx.env, bought.id, now + 2_000)).toEqual({
+      orderStatus: 'preparing',
+      fulfillmentReady: true,
+    });
+
+    await ctx.env.DB.prepare(`UPDATE supplier_purchases SET status = 'pending_call' WHERE id = 'pur_ready'`).run();
+    await ctx.env.DB.prepare(
+      `INSERT INTO tickets (
+        id, ticket_code, user_id, category, status, priority, subject, description, order_id, created_at, updated_at
+      ) VALUES ('tkt_ready', 'TKT-READY1', 'u1', 'fulfillment_issue', 'open', 'high', 'Sub', 'Desc', ?1, ?2, ?2)`,
+    )
+      .bind(bought.id, now)
+      .run();
+    expect(await ensurePaidOrderFulfilledAndCheckReadiness(ctx.env, bought.id, now + 2_000)).toEqual({
+      orderStatus: 'preparing',
+      fulfillmentReady: true,
+    });
+
+    await ctx.env.DB.prepare(`DELETE FROM tickets WHERE id = 'tkt_ready'`).run();
+    await ctx.env.DB.prepare(`DELETE FROM supplier_purchases WHERE id = 'pur_ready'`).run();
+    await ctx.env.DB.prepare(`UPDATE order_items SET fulfillment_mode = 'manual' WHERE order_id = ?1`)
+      .bind(bought.id)
+      .run();
+    expect(await ensurePaidOrderFulfilledAndCheckReadiness(ctx.env, bought.id, now + 2_000)).toEqual({
+      orderStatus: 'preparing',
+      fulfillmentReady: true,
+    });
+
+    await ctx.env.DB.prepare(`UPDATE orders SET status = 'delivered' WHERE id = ?1`).bind(bought.id).run();
+    expect(await ensurePaidOrderFulfilledAndCheckReadiness(ctx.env, bought.id, now + 2_000)).toEqual({
+      orderStatus: 'delivered',
+      fulfillmentReady: true,
+    });
   });
 
   it('runs the daily jobs only in the 02:00 UTC run', async () => {

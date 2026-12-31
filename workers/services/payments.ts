@@ -166,21 +166,155 @@ export async function createTopupIntent(
 }
 
 /**
- * Chuyển trạng thái các phiếu chờ thanh toán quá 15 phút sang expired.
+ * Chuyển các phiếu chờ quá hạn sang expired và tự động hủy các đơn hàng chưa thanh toán tương ứng
+ * (bao gồm cả đơn cũ có phiếu đã expired từ trước).
  */
 export async function expireOverduePaymentIntents(
   db: D1Database,
   nowMs: number = Date.now(),
+): Promise<{ expiredIntents: number; cancelledOrders: number }> {
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE payment_intents
+         SET status = 'expired', updated_at = ?1
+         WHERE status = 'pending' AND expires_at <= ?1`,
+      )
+      .bind(nowMs),
+    db
+      .prepare(
+        `UPDATE orders
+         SET status = 'cancelled', updated_at = ?1
+         WHERE status = 'pending_payment'
+           AND payment_status = 'unpaid'
+           AND EXISTS (
+             SELECT 1 FROM payment_intents p
+             WHERE p.order_id = orders.id
+               AND p.kind = 'order'
+               AND p.status = 'expired'
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM payment_intents p2
+             WHERE p2.order_id = orders.id
+               AND (p2.status = 'matched' OR (p2.status = 'pending' AND p2.expires_at > ?1))
+           )`,
+      )
+      .bind(nowMs),
+  ]);
+  return {
+    expiredIntents: results[0]?.meta?.changes ?? 0,
+    cancelledOrders: results[1]?.meta?.changes ?? 0,
+  };
+}
+
+/**
+ * Chuyển các phiếu quá hạn và tự động hủy đơn hàng chưa thanh toán quá hạn của một người dùng.
+ */
+export async function expireOverdueOrdersForUser(
+  db: D1Database,
+  userId: string,
+  nowMs: number = Date.now(),
 ): Promise<number> {
-  const result = await db
-    .prepare(
-      `UPDATE payment_intents
-       SET status = 'expired', updated_at = ?1
-       WHERE status = 'pending' AND expires_at < ?1`,
-    )
-    .bind(nowMs)
-    .run();
-  return result.meta?.changes ?? 0;
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE payment_intents
+         SET status = 'expired', updated_at = ?1
+         WHERE user_id = ?2 AND status = 'pending' AND expires_at <= ?1`,
+      )
+      .bind(nowMs, userId),
+    db
+      .prepare(
+        `UPDATE orders
+         SET status = 'cancelled', updated_at = ?1
+         WHERE user_id = ?2
+           AND status = 'pending_payment'
+           AND payment_status = 'unpaid'
+           AND EXISTS (
+             SELECT 1 FROM payment_intents p
+             WHERE p.order_id = orders.id
+               AND p.kind = 'order'
+               AND p.status = 'expired'
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM payment_intents p2
+             WHERE p2.order_id = orders.id
+               AND (p2.status = 'matched' OR (p2.status = 'pending' AND p2.expires_at > ?1))
+           )`,
+      )
+      .bind(nowMs, userId),
+  ]);
+  return results[1]?.meta?.changes ?? 0;
+}
+
+/**
+ * Chuyển các phiếu quá hạn của một đơn hàng và hủy đơn nếu không còn phiếu hợp lệ hoặc đã khớp.
+ */
+export async function expireOverdueOrderById(
+  db: D1Database,
+  orderId: string,
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE payment_intents
+         SET status = 'expired', updated_at = ?1
+         WHERE order_id = ?2 AND kind = 'order' AND status = 'pending' AND expires_at <= ?1`,
+      )
+      .bind(nowMs, orderId),
+    db
+      .prepare(
+        `UPDATE orders
+         SET status = 'cancelled', updated_at = ?1
+         WHERE id = ?2
+           AND status = 'pending_payment'
+           AND payment_status = 'unpaid'
+           AND EXISTS (
+             SELECT 1 FROM payment_intents p
+             WHERE p.order_id = orders.id
+               AND p.kind = 'order'
+               AND p.status = 'expired'
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM payment_intents p2
+             WHERE p2.order_id = orders.id
+               AND (p2.status = 'matched' OR (p2.status = 'pending' AND p2.expires_at > ?1))
+           )`,
+      )
+      .bind(nowMs, orderId),
+  ]);
+  return (results[1]?.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Đồng bộ trạng thái quá hạn cho một phiếu thanh toán khi đọc và hủy đơn liên quan nếu là phiếu đơn hàng.
+ */
+export async function expireOverduePaymentIntentById(
+  db: D1Database,
+  intent: Pick<PaymentIntentRow, 'id' | 'kind' | 'order_id' | 'status' | 'expires_at'>,
+  nowMs: number = Date.now(),
+): Promise<PaymentIntentStatus> {
+  if (
+    intent.kind === 'order' &&
+    intent.order_id &&
+    (intent.status === 'expired' || (intent.status === 'pending' && intent.expires_at <= nowMs))
+  ) {
+    await expireOverdueOrderById(db, intent.order_id, nowMs);
+    return 'expired';
+  }
+  if (intent.status === 'pending' && intent.expires_at <= nowMs) {
+    await db
+      .prepare(
+        `UPDATE payment_intents
+         SET status = 'expired', updated_at = ?1
+         WHERE id = ?2 AND status = 'pending' AND expires_at <= ?1`,
+      )
+      .bind(nowMs, intent.id)
+      .run();
+    return 'expired';
+  }
+  return intent.status;
 }
 
 /** Kiểm tra khoản tiền đã được ghi nhận hay chưa. */
@@ -190,11 +324,15 @@ async function isSettled(db: D1Database, transactionId: string): Promise<boolean
   );
 }
 
+export interface SettlePaymentResult {
+  paidOrderId: string | null;
+}
+
 /**
  * Ghi một khoản tiền và áp dụng nó trong cùng một batch. Tiền trả đủ một phiếu còn mở thì trả đơn hoặc nạp ví của phiếu đó.
  * Mọi khoản khác, kể cả tiền của đơn đã trả hoặc đã hủy và phần chuyển dư, đều vào ví của khách.
  */
-async function trySettle(db: D1Database, event: PaymentEvent, nowMs: number): Promise<void> {
+async function trySettle(db: D1Database, event: PaymentEvent, nowMs: number): Promise<SettlePaymentResult> {
   const { transactionId, userId, amount } = event;
   const intent =
     event.ref === null
@@ -279,24 +417,29 @@ async function trySettle(db: D1Database, event: PaymentEvent, nowMs: number): Pr
     );
   }
   await db.batch(statements);
+  return { paidOrderId: paysOrder && intent.order_id ? intent.order_id : null };
 }
 
 /** Xử lý một tin báo tiền của trung tâm; nhận lại cùng một giao dịch thì không tính thêm. */
-export async function settlePayment(db: D1Database, event: PaymentEvent, nowMs: number): Promise<void> {
+export async function settlePayment(
+  db: D1Database,
+  event: PaymentEvent,
+  nowMs: number,
+): Promise<SettlePaymentResult> {
   if (await isSettled(db, event.transactionId)) {
-    return;
+    return { paidOrderId: null };
   }
   try {
-    await trySettle(db, event, nowMs);
+    return await trySettle(db, event, nowMs);
   } catch (error) {
     // Tin gửi lặp cùng lúc đã ghi xong, hoặc một khoản khác vừa trả phiếu này: khi đó tính lại theo trạng thái mới.
     if (await isSettled(db, event.transactionId)) {
-      return;
+      return { paidOrderId: null };
     }
     console.warn('Retrying payment', {
       transactionId: event.transactionId,
       error: error instanceof Error ? error.message : String(error),
     });
-    await trySettle(db, event, nowMs);
+    return await trySettle(db, event, nowMs);
   }
 }

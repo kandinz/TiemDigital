@@ -53,8 +53,8 @@ Tất cả yêu cầu đăng nhập. Khách chỉ đọc được dữ liệu c�
 | Endpoint | Việc làm |
 | --- | --- |
 | `POST /orders` | Tạo đơn |
-| `GET /orders` | 100 đơn gần nhất |
-| `GET /orders/:id` | Chi tiết đơn, kèm hàng đã giao đã giải mã và phiếu thanh toán |
+| `GET /orders` | 100 đơn gần nhất; tự hủy các đơn `bank_qr` chưa trả đã quá hạn trước khi trả về |
+| `GET /orders/:id` | Chi tiết đơn, kèm hàng đã giao đã giải mã và phiếu thanh toán; tự hủy nếu đơn `bank_qr` chưa trả đã quá `expiresAt`; nếu đơn đã trả mà còn cờ `fulfillment_due = 1` thì tự kích hoạt giao dự phòng trước khi trả về |
 
 Nội dung `POST /orders`:
 
@@ -84,7 +84,7 @@ Nội dung `POST /orders`:
 
 | Endpoint | Việc làm |
 | --- | --- |
-| `GET /payments/intents/:id` | Trạng thái một phiếu chuyển khoản; trang chờ thanh toán hỏi mỗi 3 giây |
+| `GET /payments/intents/:id` | Trạng thái một phiếu chuyển khoản; trang chờ thanh toán hỏi mỗi 3 giây (1 giây khi đã nhận tiền nhưng đơn đang giao). Khi quá `expiresAt`, API cập nhật phiếu thành `expired` và tự hủy đơn `pending_payment` chưa trả tương ứng. Với đơn đã khớp tiền, API tự giao dự phòng nếu còn `fulfillment_due = 1` và trả thêm `orderStatus`, `fulfillmentReady` |
 | `GET /wallet` | Số dư và hạn mức nạp |
 | `GET /wallet/ledger?type=&limit=&offset=` | Lịch sử ví, tối đa 200 dòng mỗi lần |
 | `POST /wallet/topup` | Tạo phiếu nạp ví với `amountVnd` |
@@ -120,7 +120,7 @@ Nội dung `POST /orders`:
 }
 ```
 
-`type` là `paid` (hub tự khớp) hoặc `assigned` (admin gán tay). `ref` có thể là `null`. Mỗi `transactionId` chỉ tính một lần; hub gửi lại cho tới khi nhận mã 2xx.
+`type` là `paid` (hub tự khớp) hoặc `assigned` (admin gán tay). `ref` có thể là `null`. Mỗi `transactionId` chỉ tính một lần; hub gửi lại cho tới khi nhận mã 2xx. Khi khoản tiền trả đủ một đơn hàng, Worker tự chiếm cờ `fulfillment_due` và giao hàng ngay (chờ tối đa 8 giây rồi tiếp tục chạy nền bằng `waitUntil`).
 
 ## Telegram webhook
 
@@ -175,8 +175,8 @@ Mọi endpoint dưới `/admin` yêu cầu quyền `admin`.
 
 | Endpoint | Việc làm |
 | --- | --- |
-| `GET /admin/orders?status=` | 100 đơn gần nhất kèm lãi |
-| `GET /admin/orders/:id` | Chi tiết đơn, các lần mua NCC và hàng đã giao |
+| `GET /admin/orders?status=` | 100 đơn gần nhất kèm lãi; tự hết hạn phiếu và hủy các đơn `bank_qr` quá hạn trước khi trả về |
+| `GET /admin/orders/:id` | Chi tiết đơn, các lần mua NCC và hàng đã giao; tự hủy nếu đơn `bank_qr` chưa trả đã quá hạn |
 | `POST /admin/orders/:id/retry-fulfillment` | Giao lại phần chưa giao và không đang chờ NCC; trả `status` và `waitingUnits` (số món còn chờ NCC). Đơn có lần mua đã chuyển thành ticket thì trả 409 cho tới khi gửi `supplierChecked: true`, xem [cách xử lý](van-hanh.md#đơn-đã-trả-tiền-nhưng-chưa-giao) |
 | `POST /admin/orders/:id/manual-deliver` | Giao tay: `orderItemId`, `payloads` (tối đa 50), `unitCostVnd` |
 | `GET /admin/tickets?status=&category=` | 150 ticket, ticket mở và gấp xếp trước |

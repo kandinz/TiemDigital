@@ -137,7 +137,7 @@ Khi thêm thay đổi mới: sửa `schema.sql`, tạo file `workers/db/migratio
 
 | Lịch | Việc làm |
 | --- | --- |
-| Mỗi phút | Giao tối đa 10 đơn vừa nhận chuyển khoản; đóng phiếu quá hạn; hỏi lại tối đa 30 lần mua NCC đang chờ |
+| Mỗi phút | Giao dự phòng tối đa 10 đơn đã nhận chuyển khoản nhưng còn cờ `fulfillment_due = 1`; đóng phiếu quá hạn và tự hủy đơn chuyển khoản chưa thanh toán tương ứng; hỏi lại tối đa 30 lần mua NCC đang chờ |
 | Mỗi 15 phút | Đồng bộ song song số dư ví NCC cùng giá vốn và tồn kho cho sản phẩm đang bán hoặc hết hàng |
 | 02:00 UTC (09:00 giờ Việt Nam) | Đối soát ví với sổ cái, xóa phiên đăng nhập hết hạn |
 

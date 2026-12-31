@@ -7,7 +7,7 @@ import { LEDGER_TYPE_LABELS, formatDateTime, formatVnd } from '../lib/format.ts'
 import { consumeTopupReturnPath, peekTopupReturnPath } from '../lib/returnPath.ts';
 import { useRouter } from '../lib/router.tsx';
 
-interface LedgerEntry {
+export interface LedgerEntry {
   id: string;
   entryType: string;
   amountVnd: number;
@@ -19,119 +19,49 @@ interface LedgerEntry {
 
 const TOPUP_PRESETS = [20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000];
 
-/** Trang ví cá nhân hiển thị số dư, gợi ý nạp nhanh từ luồng mua hàng và sổ cái bất biến. */
-export function WalletPage() {
-  const { user, refreshMe } = useAuth();
-  const { navigate } = useRouter();
-  const [balanceVnd, setBalanceVnd] = useState(0);
-  const [minTopup, setMinTopup] = useState(10_000);
-  const [maxTopup, setMaxTopup] = useState(5_000_000);
-  const [policyNote, setPolicyNote] = useState('');
-  const [entries, setEntries] = useState<LedgerEntry[]>([]);
-  const [filterType, setFilterType] = useState('');
-  const [amountInput, setAmountInput] = useState('100000');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [returnToPath, setReturnToPath] = useState<string | null>(() => {
-    const query = parseWalletTopupQuery(window.location.search);
-    return query.returnTo ?? peekTopupReturnPath();
-  });
-  const queryAppliedRef = useRef(false);
+export interface WalletPageContentProps {
+  balanceVnd: number;
+  minTopup: number;
+  maxTopup: number;
+  entries: LedgerEntry[];
+  filterType: string;
+  amountInput: string;
+  submitting: boolean;
+  error: string | null;
+  returnToPath: string | null;
+  onReturnToProduct: () => void;
+  onAmountChange: (value: string) => void;
+  onFilterTypeChange: (value: string) => void;
+  onSubmitTopup: (e: React.FormEvent) => void;
+}
 
-  useEffect(() => {
-    if (!user) return;
-    void apiRequest<{
-      balanceVnd: number;
-      minTopupVnd: number;
-      maxTopupVnd: number;
-      policyNote: string;
-    }>('/api/wallet').then((res) => {
-      setBalanceVnd(res.balanceVnd);
-      setMinTopup(res.minTopupVnd);
-      setMaxTopup(res.maxTopupVnd);
-      setPolicyNote(res.policyNote);
-
-      if (!queryAppliedRef.current) {
-        queryAppliedRef.current = true;
-        const query = parseWalletTopupQuery(window.location.search);
-        if (query.amount !== null) {
-          const clamped = Math.min(res.maxTopupVnd, Math.max(res.minTopupVnd, query.amount));
-          setAmountInput(String(clamped));
-        }
-        setReturnToPath(query.returnTo ?? peekTopupReturnPath());
-      }
-    });
-    void refreshMe();
-  }, [user, refreshMe]);
-
-  useEffect(() => {
-    if (!user) return;
-    const qs = filterType ? `?type=${encodeURIComponent(filterType)}` : '';
-    void apiRequest<{ entries: LedgerEntry[] }>(`/api/wallet/ledger${qs}`).then((res) =>
-      setEntries(res.entries),
-    );
-  }, [user, filterType]);
-
+/** Giao diện trang ví cá nhân thuần túy để dễ tái sử dụng và kiểm thử SSR. */
+export function WalletPageContent({
+  balanceVnd,
+  minTopup,
+  maxTopup,
+  entries,
+  filterType,
+  amountInput,
+  submitting,
+  error,
+  returnToPath,
+  onReturnToProduct,
+  onAmountChange,
+  onFilterTypeChange,
+  onSubmitTopup,
+}: WalletPageContentProps) {
   const parsedAmountVnd = Number(amountInput.replace(/\D/g, ''));
   const hasValidPreview = Number.isInteger(parsedAmountVnd) && parsedAmountVnd > 0;
   const visiblePresets = TOPUP_PRESETS.filter((preset) => preset >= minTopup && preset <= maxTopup);
 
-  const handleReturnToProduct = () => {
-    const stored = consumeTopupReturnPath();
-    const target = returnToPath ?? stored;
-    if (target) {
-      setReturnToPath(null);
-      navigate(target);
-    }
-  };
-
-  const handleTopup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const amountVnd = Number(amountInput.replace(/\D/g, ''));
-    if (!Number.isInteger(amountVnd) || amountVnd < minTopup || amountVnd > maxTopup) {
-      setError(`Số tiền nạp phải từ ${formatVnd(minTopup)} đến ${formatVnd(maxTopup)}.`);
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await apiRequest<{ paymentIntent: { id: string } }>('/api/wallet/topup', {
-        method: 'POST',
-        body: JSON.stringify({ amountVnd }),
-      });
-      navigate(`/pay/${res.paymentIntent.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không tạo được mã nạp tiền');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (!user) {
-    return (
-      <div className="card-surface mx-auto max-w-md space-y-3 p-8 text-center">
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">Vui lòng đăng nhập để xem số dư ví.</p>
-        <button
-          type="button"
-          onClick={() => navigate('/auth')}
-          className="btn-primary cursor-pointer px-5 py-2.5 text-sm"
-        >
-          Đăng nhập
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-5 sm:space-y-6">
       {returnToPath && (
-        <div className="flex flex-col gap-2.5 rounded-2xl border border-cyan-500/25 bg-cyan-500/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-cyan-400/25 dark:bg-cyan-400/10">
-          <p className="text-xs leading-relaxed text-cyan-900 dark:text-cyan-100">
-            Sau khi nạp ví xong, bạn có thể quay lại sản phẩm đang chọn để thanh toán ngay.
-          </p>
+        <div>
           <button
             type="button"
-            onClick={handleReturnToProduct}
+            onClick={onReturnToProduct}
             className="btn-secondary inline-flex min-h-[38px] shrink-0 cursor-pointer items-center justify-center gap-1.5 px-3.5 text-xs font-semibold text-cyan-700 dark:text-cyan-300"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -141,27 +71,23 @@ export function WalletPage() {
       )}
 
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-3">
-        <div className="hero-glow card-surface flex flex-col justify-between space-y-4 p-4 sm:p-6">
+        <div className="hero-glow card-surface flex flex-col justify-center space-y-2 p-4 sm:p-6">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
             <Wallet className="h-4 w-4" /> Số dư khả dụng
           </div>
           <div className="font-price text-3xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
             {formatVnd(balanceVnd)}
           </div>
-          <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{policyNote}</p>
         </div>
 
-        <form onSubmit={handleTopup} className="card-surface space-y-4 p-4 sm:p-6 lg:col-span-2">
+        <form onSubmit={onSubmitTopup} className="card-surface space-y-4 p-4 sm:p-6 lg:col-span-2">
           <h1 className="text-lg font-bold text-zinc-950 dark:text-zinc-50">Nạp tiền qua VietQR</h1>
           <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
             {visiblePresets.map((preset) => (
               <button
                 key={preset}
                 type="button"
-                onClick={() => {
-                  setAmountInput(String(preset));
-                  setError(null);
-                }}
+                onClick={() => onAmountChange(String(preset))}
                 className={`font-price min-h-[42px] cursor-pointer rounded-xl border px-2 py-1.5 text-xs font-semibold transition-colors sm:px-3.5 ${
                   amountInput === String(preset)
                     ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:border-cyan-400 dark:bg-cyan-400/15 dark:text-cyan-300'
@@ -178,10 +104,7 @@ export function WalletPage() {
                 type="text"
                 inputMode="numeric"
                 value={amountInput}
-                onChange={(e) => {
-                  setAmountInput(e.target.value);
-                  setError(null);
-                }}
+                onChange={(e) => onAmountChange(e.target.value)}
                 placeholder="Nhập số tiền (VNĐ)"
                 className="input-field font-price h-11"
               />
@@ -202,10 +125,6 @@ export function WalletPage() {
               </div>
             )}
           </div>
-          <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-            Hạn mức mỗi lần nạp: <span className="font-price">{formatVnd(minTopup)}</span> –{' '}
-            <span className="font-price">{formatVnd(maxTopup)}</span>. Khi hệ thống bớt vài chục đồng để phân biệt giao dịch, phần lệch sẽ được cộng bù để ví đủ 100% số tiền nạp.
-          </p>
           {error && (
             <div className="rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
               {error}
@@ -217,11 +136,11 @@ export function WalletPage() {
       <section className="card-surface overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-zinc-200/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:border-zinc-800/80">
           <h2 className="text-base font-bold text-zinc-950 dark:text-zinc-100">
-            Sổ cái giao dịch (bất biến)
+            Lịch sử giao dịch
           </h2>
           <select
             value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
+            onChange={(e) => onFilterTypeChange(e.target.value)}
             className="input-field h-10 sm:w-56"
           >
             <option value="">Tất cả loại giao dịch</option>
@@ -340,5 +259,125 @@ export function WalletPage() {
         </div>
       </section>
     </div>
+  );
+}
+
+/** Trang ví cá nhân hiển thị số dư, gợi ý nạp nhanh từ luồng mua hàng và lịch sử giao dịch. */
+export function WalletPage() {
+  const { user, refreshMe } = useAuth();
+  const { navigate } = useRouter();
+  const [balanceVnd, setBalanceVnd] = useState(0);
+  const [minTopup, setMinTopup] = useState(10_000);
+  const [maxTopup, setMaxTopup] = useState(5_000_000);
+  const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [filterType, setFilterType] = useState('');
+  const [amountInput, setAmountInput] = useState('100000');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [returnToPath, setReturnToPath] = useState<string | null>(() => {
+    const query = parseWalletTopupQuery(window.location.search);
+    return query.returnTo ?? peekTopupReturnPath();
+  });
+  const queryAppliedRef = useRef(false);
+
+  useEffect(() => {
+    if (!user) return;
+    void apiRequest<{
+      balanceVnd: number;
+      minTopupVnd: number;
+      maxTopupVnd: number;
+    }>('/api/wallet').then((res) => {
+      setBalanceVnd(res.balanceVnd);
+      setMinTopup(res.minTopupVnd);
+      setMaxTopup(res.maxTopupVnd);
+
+      if (!queryAppliedRef.current) {
+        queryAppliedRef.current = true;
+        const query = parseWalletTopupQuery(window.location.search);
+        if (query.amount !== null) {
+          const clamped = Math.min(res.maxTopupVnd, Math.max(res.minTopupVnd, query.amount));
+          setAmountInput(String(clamped));
+        }
+        setReturnToPath(query.returnTo ?? peekTopupReturnPath());
+      }
+    });
+    void refreshMe();
+  }, [user, refreshMe]);
+
+  useEffect(() => {
+    if (!user) return;
+    const qs = filterType ? `?type=${encodeURIComponent(filterType)}` : '';
+    void apiRequest<{ entries: LedgerEntry[] }>(`/api/wallet/ledger${qs}`).then((res) =>
+      setEntries(res.entries),
+    );
+  }, [user, filterType]);
+
+  const handleReturnToProduct = () => {
+    const stored = consumeTopupReturnPath();
+    const target = returnToPath ?? stored;
+    if (target) {
+      setReturnToPath(null);
+      navigate(target);
+    }
+  };
+
+  const handleAmountChange = (value: string) => {
+    setAmountInput(value);
+    setError(null);
+  };
+
+  const handleTopup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const amountVnd = Number(amountInput.replace(/\D/g, ''));
+    if (!Number.isInteger(amountVnd) || amountVnd < minTopup || amountVnd > maxTopup) {
+      setError(`Số tiền nạp phải từ ${formatVnd(minTopup)} đến ${formatVnd(maxTopup)}.`);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await apiRequest<{ paymentIntent: { id: string } }>('/api/wallet/topup', {
+        method: 'POST',
+        body: JSON.stringify({ amountVnd }),
+      });
+      navigate(`/pay/${res.paymentIntent.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không tạo được mã nạp tiền');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!user) {
+    return (
+      <div className="card-surface mx-auto max-w-md space-y-3 p-8 text-center">
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">Vui lòng đăng nhập để xem số dư ví.</p>
+        <button
+          type="button"
+          onClick={() => navigate('/auth')}
+          className="btn-primary cursor-pointer px-5 py-2.5 text-sm"
+        >
+          Đăng nhập
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <WalletPageContent
+      balanceVnd={balanceVnd}
+      minTopup={minTopup}
+      maxTopup={maxTopup}
+      entries={entries}
+      filterType={filterType}
+      amountInput={amountInput}
+      submitting={submitting}
+      error={error}
+      returnToPath={returnToPath}
+      onReturnToProduct={handleReturnToProduct}
+      onAmountChange={handleAmountChange}
+      onFilterTypeChange={setFilterType}
+      onSubmitTopup={handleTopup}
+    />
   );
 }

@@ -6,11 +6,13 @@ import { createId } from '../../lib/ids.ts';
 import { calculateWarrantyExpiresAt } from '../../lib/warranty.ts';
 import { recordAuditLog } from '../../services/audit.ts';
 import { fulfillOrder } from '../../services/orders.ts';
+import { expireOverdueOrderById, expireOverduePaymentIntents } from '../../services/payments.ts';
 import { countCoveredUnits } from '../../services/suppliers.ts';
 
 export const adminOrderRoutes = new Hono<AppEnv>();
 
 adminOrderRoutes.get('/', async (c) => {
+  await expireOverduePaymentIntents(c.env.DB);
   const status = c.req.query('status')?.trim();
   const rows = status
     ? await c.env.DB.prepare(
@@ -52,6 +54,7 @@ adminOrderRoutes.get('/', async (c) => {
 
 adminOrderRoutes.get('/:id', async (c) => {
   const id = c.req.param('id');
+  await expireOverdueOrderById(c.env.DB, id);
   const order = await c.env.DB.prepare(
     `SELECT o.*, u.name AS user_name, u.username AS user_username
      FROM orders o

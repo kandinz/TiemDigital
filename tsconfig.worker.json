@@ -16,5 +16,5 @@
     "skipLibCheck": true
   },
   "include": ["workers", "functions", "tests"],
-  "exclude": ["tests/api-client.test.ts", "tests/modal.test.ts", "tests/app-switcher.test.ts", "tests/account-page.test.ts", "tests/checkout-panel.test.ts", "tests/linked-text.test.ts", "tests/payment-waiting-page.test.ts"]
+  "exclude": ["tests/api-client.test.ts", "tests/modal.test.ts", "tests/app-switcher.test.ts", "tests/account-page.test.ts", "tests/checkout-panel.test.ts", "tests/linked-text.test.ts", "tests/payment-waiting-page.test.ts", "tests/order-detail-page.test.ts", "tests/orders-wallet-pages.test.ts"]
 }

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../../types.ts';
+import { expireOverduePaymentIntents } from '../../services/payments.ts';
 import { listRegisteredAdapters } from '../../suppliers/registry.ts';
 
 export const adminDashboardRoutes = new Hono<AppEnv>();
@@ -134,6 +135,7 @@ async function queryPeriodStats(
 adminDashboardRoutes.get('/', async (c) => {
   const db = c.env.DB;
   const nowMs = Date.now();
+  await expireOverduePaymentIntents(db, nowMs);
   const range = resolvePeriodRange(c.req.query('period'), nowMs);
 
   const vnNow = new Date(nowMs + VN_OFFSET_MS);

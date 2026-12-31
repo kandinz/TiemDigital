@@ -2,7 +2,12 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../types.ts';
 import { requireAuth } from '../lib/auth.ts';
 import { readHubPayment } from '../lib/hub.ts';
-import { buildVietQrUrl, type PaymentIntentRow } from '../services/payments.ts';
+import { ensurePaidOrderFulfilledAndCheckReadiness } from '../services/orders.ts';
+import {
+  buildVietQrUrl,
+  expireOverduePaymentIntentById,
+  type PaymentIntentRow,
+} from '../services/payments.ts';
 
 /** Ngân hàng có thể báo tiền trễ chừng này sau khi phiếu hết hạn. */
 const LATE_NOTICE_MS = 60 * 60 * 1000;
@@ -23,16 +28,23 @@ paymentRoutes.get('/intents/:id', requireAuth, async (c) => {
   }
 
   const nowMs = Date.now();
+  const effectiveStatus = await expireOverduePaymentIntentById(c.env.DB, intent, nowMs);
   if (intent.status !== 'matched' && nowMs < intent.expires_at + LATE_NOTICE_MS) {
     // Hỏi trung tâm để nó xem ngân hàng đã báo tiền chưa; có tiền thì tin báo về theo đường riêng.
     c.executionCtx.waitUntil(readHubPayment(c.env, intent.id).catch(() => undefined));
   }
+  const readiness =
+    intent.status === 'matched' && intent.kind === 'order' && intent.order_id
+      ? await ensurePaidOrderFulfilledAndCheckReadiness(c.env, intent.order_id, nowMs)
+      : null;
   return c.json({
     paymentIntent: {
       id: intent.id,
       kind: intent.kind,
       orderId: intent.order_id,
-      status: intent.status === 'pending' && intent.expires_at <= nowMs ? 'expired' : intent.status,
+      status: effectiveStatus,
+      orderStatus: readiness?.orderStatus ?? null,
+      fulfillmentReady: readiness?.fulfillmentReady ?? true,
       originalVnd: intent.original_vnd,
       discountVnd: intent.discount_vnd,
       payableVnd: intent.payable_vnd,

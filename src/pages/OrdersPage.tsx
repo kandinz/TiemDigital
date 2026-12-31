@@ -5,7 +5,7 @@ import { useAuth } from '../lib/authContext.tsx';
 import { ORDER_STATUS_LABELS, ORDER_STATUS_STYLES, formatDateTime, formatVnd } from '../lib/format.ts';
 import { Link, useRouter } from '../lib/router.tsx';
 
-interface OrderSummary {
+export interface OrderSummary {
   id: string;
   orderCode: string;
   status: string;
@@ -15,46 +15,19 @@ interface OrderSummary {
   createdAt: number;
 }
 
-/** Danh sách đơn hàng đã đặt của người dùng hiện tại. */
-export function OrdersPage() {
-  const { user } = useAuth();
-  const { navigate } = useRouter();
-  const [orders, setOrders] = useState<OrderSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!user) return;
-    void apiRequest<{ orders: OrderSummary[] }>('/api/orders')
-      .then((res) => setOrders(res.orders))
-      .finally(() => setLoading(false));
-  }, [user]);
-
-  if (!user) {
-    return (
-      <div className="card-surface mx-auto max-w-md space-y-3 p-8 text-center">
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">Vui lòng đăng nhập để xem đơn hàng.</p>
-        <button type="button" onClick={() => navigate('/auth')} className="btn-primary cursor-pointer px-5 py-2.5 text-sm">
-          Đăng nhập
-        </button>
-      </div>
-    );
-  }
-
+/** Giao diện danh sách đơn hàng thuần túy để dễ tái sử dụng và kiểm thử SSR. */
+export function OrdersPageContent({
+  orders,
+  loading,
+}: {
+  orders: OrderSummary[];
+  loading: boolean;
+}) {
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl dark:text-zinc-50">
-            Đơn hàng của bạn
-          </h1>
-          <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">
-            Theo dõi trạng thái thanh toán, nhận key/tài khoản và gửi bảo hành từng món.
-          </p>
-        </div>
-        <Link to="/" className="btn-secondary px-4 py-2 text-sm">
-          Mua thêm
-        </Link>
-      </div>
+      <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl dark:text-zinc-50">
+        Đơn hàng của bạn
+      </h1>
 
       <div className="card-surface overflow-hidden">
         {loading ? (
@@ -161,4 +134,32 @@ export function OrdersPage() {
       </div>
     </div>
   );
+}
+
+/** Danh sách đơn hàng đã đặt của người dùng hiện tại. */
+export function OrdersPage() {
+  const { user } = useAuth();
+  const { navigate } = useRouter();
+  const [orders, setOrders] = useState<OrderSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!user) return;
+    void apiRequest<{ orders: OrderSummary[] }>('/api/orders')
+      .then((res) => setOrders(res.orders))
+      .finally(() => setLoading(false));
+  }, [user]);
+
+  if (!user) {
+    return (
+      <div className="card-surface mx-auto max-w-md space-y-3 p-8 text-center">
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">Vui lòng đăng nhập để xem đơn hàng.</p>
+        <button type="button" onClick={() => navigate('/auth')} className="btn-primary cursor-pointer px-5 py-2.5 text-sm">
+          Đăng nhập
+        </button>
+      </div>
+    );
+  }
+
+  return <OrdersPageContent orders={orders} loading={loading} />;
 }

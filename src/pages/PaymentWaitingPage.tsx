@@ -31,6 +31,8 @@ export interface PaymentIntentView {
   qrUrl: string;
   expiresAt: number;
   createdAt?: number;
+  orderStatus?: string | null;
+  fulfillmentReady?: boolean;
 }
 
 export interface PaymentWaitingContentProps {
@@ -317,7 +319,9 @@ export function PaymentWaitingContent({
                 </div>
               ) : expired ? (
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-800 dark:text-amber-200">
-                  Phiếu đã quá hạn, vui lòng không chuyển nữa. Nếu bạn đã chuyển đúng hạn, hãy đợi thêm vài phút để ngân hàng báo tiền. Tiền chuyển sau hạn sẽ được admin kiểm tra rồi mới cộng cho bạn.
+                  {intent.kind === 'order'
+                    ? 'Đơn hàng đã bị hủy do quá thời gian chờ chuyển khoản, vui lòng không chuyển nữa. Nếu bạn đã chuyển khoản, tiền sau khi đối soát sẽ được cộng vào ví để bạn đặt lại đơn.'
+                    : 'Phiếu nạp đã quá hạn, vui lòng không chuyển nữa. Nếu bạn đã chuyển khoản, tiền sau khi đối soát sẽ được cộng vào ví.'}
                 </div>
               ) : (
                 <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900/70">
@@ -380,6 +384,8 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
   const [checking, setChecking] = useState(false);
   const lastCheckAtRef = useRef(0);
   const activeRef = useRef(true);
+  const redirectedRef = useRef(false);
+  const expiredSyncedIdRef = useRef<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -417,11 +423,17 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
         setIntent(res.paymentIntent);
         setError(null);
         if (res.paymentIntent.status === 'matched') {
-          await refreshMe();
-          if (res.paymentIntent.kind === 'order' && res.paymentIntent.orderId) {
-            navigate(`/orders/${res.paymentIntent.orderId}`, true);
-          } else {
-            navigate('/wallet', true);
+          const readyToNavigate =
+            res.paymentIntent.kind !== 'order' || res.paymentIntent.fulfillmentReady !== false;
+          if (readyToNavigate && !redirectedRef.current) {
+            redirectedRef.current = true;
+            await refreshMe();
+            if (!activeRef.current) return;
+            if (res.paymentIntent.kind === 'order' && res.paymentIntent.orderId) {
+              navigate(`/orders/${res.paymentIntent.orderId}`, true);
+            } else {
+              navigate('/wallet', true);
+            }
           }
         } else if (manual && res.paymentIntent.status === 'pending') {
           showToast('Chưa thấy giao dịch mới — hệ thống vẫn đang tự động kiểm tra mỗi 3 giây.');
@@ -444,6 +456,7 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
 
   useEffect(() => {
     activeRef.current = true;
+    redirectedRef.current = false;
     void loadIntent({ force: true });
     return () => {
       activeRef.current = false;
@@ -452,18 +465,32 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
 
   const remainingMs = intent ? Math.max(0, intent.expiresAt - nowMs) : 0;
   const isMatched = intent?.status === 'matched';
+  const awaitingFulfillment = Boolean(
+    isMatched && intent?.kind === 'order' && intent.fulfillmentReady === false,
+  );
   const expired = intent ? remainingMs === 0 || intent.status === 'expired' : false;
 
   useEffect(() => {
-    if (!intent || isMatched || expired) return;
-    const poll = window.setInterval(() => void loadIntent(), 3000);
+    if (!intent || isMatched || !expired || intent.status !== 'pending') return;
+    if (expiredSyncedIdRef.current === intent.id) return;
+    expiredSyncedIdRef.current = intent.id;
+    void loadIntent({ force: true });
+  }, [intent, isMatched, expired, loadIntent]);
+
+  useEffect(() => {
+    if (!intent || (isMatched && !awaitingFulfillment) || expired) return;
+    const pollIntervalMs = awaitingFulfillment ? 1000 : 3000;
+    const poll = window.setInterval(
+      () => void loadIntent({ force: awaitingFulfillment }),
+      pollIntervalMs,
+    );
     const handleVisible = () => {
       if (document.visibilityState === 'visible') {
-        void loadIntent();
+        void loadIntent({ force: awaitingFulfillment });
       }
     };
     const handleFocus = () => {
-      void loadIntent();
+      void loadIntent({ force: awaitingFulfillment });
     };
     document.addEventListener('visibilitychange', handleVisible);
     window.addEventListener('focus', handleFocus);
@@ -472,7 +499,7 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
       document.removeEventListener('visibilitychange', handleVisible);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [intent, isMatched, expired, loadIntent]);
+  }, [intent, isMatched, awaitingFulfillment, expired, loadIntent]);
 
   const copyText = async (key: string, value: string, label = 'vào bộ nhớ tạm') => {
     try {

@@ -78,10 +78,28 @@ describe('PaymentWaitingContent SSR rendering', () => {
   });
 
   it('shows expired notice and hides download button when intent is expired', () => {
-    const html = renderPage({ ...BASE_INTENT, status: 'expired' }, BASE_INTENT.expiresAt + 1_000);
+    const orderHtml = renderPage({ ...BASE_INTENT, status: 'expired' }, BASE_INTENT.expiresAt + 1_000);
 
-    expect(html).toContain('Đã hết hạn');
-    expect(html).toContain('Mã QR đã hết hạn · Không chuyển khoản');
-    expect(html).not.toContain('Lưu ảnh QR');
+    expect(orderHtml).toContain('Đã hết hạn');
+    expect(orderHtml).toContain('Mã QR đã hết hạn · Không chuyển khoản');
+    expect(orderHtml).toContain('Đơn hàng đã bị hủy do quá thời gian chờ chuyển khoản');
+    expect(orderHtml).not.toContain('Lưu ảnh QR');
+
+    const topupHtml = renderPage(
+      { ...BASE_INTENT, id: 'NAP-5678EFGH', kind: 'wallet_topup', orderId: null, status: 'expired' },
+      BASE_INTENT.expiresAt + 1_000,
+    );
+
+    expect(topupHtml).toContain('Phiếu nạp đã quá hạn');
+    expect(topupHtml).not.toContain('Đơn hàng đã bị hủy do quá thời gian chờ chuyển khoản');
+  });
+
+  it('shows compact matched notice without waiting-for-delivery text regardless of fulfillmentReady', () => {
+    for (const fulfillmentReady of [false, true]) {
+      const html = renderPage({ ...BASE_INTENT, status: 'matched', fulfillmentReady });
+      expect(html).toContain('Đã nhận tiền, đang chuyển trang...');
+      expect(html).not.toContain('Đơn hàng đang được hệ thống xuất tự động');
+      expect(html).not.toContain('Tôi đã chuyển · Kiểm tra ngay');
+    }
   });
 });

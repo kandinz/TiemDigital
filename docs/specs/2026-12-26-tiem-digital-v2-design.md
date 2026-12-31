@@ -46,7 +46,7 @@ Mỗi đơn có `idempotencyKey` do trình duyệt tạo. Gửi lại cùng khó
 | Cách trả | Diễn biến |
 | --- | --- |
 | Ví | Trừ tiền rồi giao ngay trong cùng yêu cầu. Ví không đủ thì từ chối, số dư không bao giờ âm |
-| Chuyển khoản | Xin hub một số tiền riêng, hiện mã QR trong 15 phút. Hub báo tiền về thì đơn chuyển sang chuẩn bị, cron giao trong khoảng một phút sau đó |
+| Chuyển khoản | Xin hub một số tiền riêng, hiện mã QR trong 15 phút. Hub báo tiền về thì hệ thống giao hàng ngay trong cùng lượt xử lý (cron mỗi phút chỉ là lưới dự phòng nếu lần gọi đó bị gián đoạn) |
 
 Hub bớt vài đồng lẻ (dưới 500đ) để mỗi phiếu có số tiền khác nhau. Khi nạp ví, phần bớt được bù lại bằng dòng `topup_promo`.
 
@@ -54,14 +54,15 @@ Khi hub báo có tiền:
 
 | Tình huống | Kết quả |
 | --- | --- |
-| Đủ tiền cho đơn đang chờ, kể cả phiếu đã quá hạn | Đơn được trả; phần dư vào ví |
-| Phiếu nạp ví | Cộng vào ví |
-| Thiếu tiền, đơn không còn chờ, hoặc không rõ phiếu | Cộng toàn bộ vào ví khách |
+| Đủ tiền cho đơn đang chờ (chưa quá hạn) | Đơn được trả; phần dư vào ví |
+| Phiếu nạp ví | Cộng vào ví (kể cả khi đối soát muộn) |
+| Quá hạn 15 phút chưa trả | Phiếu chuyển sang `expired`, đơn chưa trả tự động chuyển sang `cancelled` (qua cron mỗi phút và ngay khi đọc đơn/phiếu) |
+| Thiếu tiền, đơn không còn chờ (bao gồm đơn đã hủy do quá hạn), hoặc không rõ phiếu | Cộng toàn bộ vào ví khách |
 | Trùng mã giao dịch | Bỏ qua |
 
 Hub giữ các khoản không biết của ai để admin gán tay; gán xong hub mới báo sang đây.
 
-Trạng thái đơn: `pending_payment` → `preparing` → `partial` → `delivered`.
+Trạng thái đơn: `pending_payment` → `preparing` → `partial` → `delivered` (hoặc `pending_payment` → `cancelled` khi quá hạn chuyển khoản).
 
 ## Giao hàng
 
@@ -169,7 +170,7 @@ Dữ liệu mã hóa AES-256-GCM bằng khóa sinh từ `DELIVERY_KEY`: nội du
 | `workers/services/audit.ts` | Ghi nhật ký hệ thống |
 | `workers/lib/` | Hàm dùng chung: hub, đăng nhập, mã hóa, giá, bảo hành, cài đặt, mã định danh |
 
-`index.ts` có sẵn hàm `queue()` nhưng chưa cấu hình Cloudflare Queues; việc giao hàng nền đang do cron mỗi phút đảm nhiệm.
+`index.ts` có sẵn hàm `queue()` nhưng chưa cấu hình Cloudflare Queues; đơn chuyển khoản được giao ngay khi nhận báo tiền từ hub (kèm `waitUntil` và cron mỗi phút làm lưới dự phòng).
 
 ## Giao diện
 
@@ -202,6 +203,5 @@ D1 giả lập trả kết quả ngay, không có độ trễ mạng. Test cho c
 Chưa có:
 
 - Môi trường staging thật; cấu hình mới là khung.
-- Tự hủy đơn chuyển khoản quá hạn: phiếu hết hạn nhưng đơn vẫn ở `pending_payment`.
 - Phân trang cho đơn hàng, ticket, người dùng và sổ cái ở trang quản trị; mỗi trang chỉ hiện 100–200 dòng mới nhất.
 - Thông báo Telegram cho khách; hệ thống mới lưu Chat ID.

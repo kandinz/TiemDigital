@@ -26,6 +26,7 @@ export interface OrderRow {
   cost_total_vnd: number;
   idempotency_key: string;
   customer_note: string;
+  fulfillment_due: number;
   paid_at: number | null;
   delivered_at: number | null;
   created_at: number;
@@ -196,6 +197,8 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
     .bind(orderId)
     .all<OrderItemRow>();
 
+  const deferredAlerts: Array<Parameters<typeof sendStructuredAdminAlert>[1]> = [];
+
   for (const item of itemsRes.results) {
     const covered = await countCoveredUnits(db, item.id);
     let remaining = Math.max(0, item.quantity - covered.delivered - covered.inFlight);
@@ -268,7 +271,7 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
         .bind(item.product_id)
         .first<{ cnt: number }>();
       if (prod && prod.low_stock_threshold > 0 && (stockCountRow?.cnt ?? 0) <= prod.low_stock_threshold) {
-        await sendStructuredAdminAlert(env, {
+        deferredAlerts.push({
           icon: '⚠️',
           title: 'KHO RIÊNG SẮP HẾT HÀNG',
           fields: [
@@ -317,7 +320,7 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
           description: `Đơn hàng ${order.order_code} đã thanh toán, cần admin thực hiện giao tay ${remaining} sản phẩm ${item.product_name}.${inputInfo}`,
           nowMs,
         });
-        await sendStructuredAdminAlert(env, {
+        deferredAlerts.push({
           icon: '📦',
           title: 'ĐƠN GIAO TAY MỚI',
           fields: [
@@ -346,7 +349,7 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
           description: `Kho riêng không đủ hàng để giao ${remaining} sản phẩm ${item.product_name}. Hệ thống không tự hoàn tiền; admin vui lòng bổ sung kho hoặc xử lý ticket.`,
           nowMs,
         });
-        await sendStructuredAdminAlert(env, {
+        deferredAlerts.push({
           icon: '🚨',
           title: 'HẾT KHO RIÊNG KHI GIAO ĐƠN',
           fields: [
@@ -366,12 +369,150 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
     await refreshDeliveredQuantity(db, item.id, nowMs);
   }
 
-  return recalculateOrderStatus(db, orderId, nowMs);
+  const finalStatus = await recalculateOrderStatus(db, orderId, nowMs);
+  for (const alert of deferredAlerts) {
+    await sendStructuredAdminAlert(env, alert);
+  }
+  return finalStatus;
+}
+
+const FULFILLMENT_GRACE_WINDOW_MS = 15_000;
+
+export interface OrderFulfillmentReadiness {
+  orderStatus: OrderStatus | null;
+  fulfillmentReady: boolean;
 }
 
 /**
- * Giao các đơn vừa nhận được chuyển khoản. Chạy trong cron chứ không ngay lúc nhận tin báo tiền, vì việc mua từ NCC có thể
- * lâu hơn 30 giây mà Cloudflare cho phép sau khi trả lời một request.
+ * Chạy giao một đơn đã chiếm cờ fulfillment_due, bắt lỗi và gửi cảnh báo admin để không làm hỏng request gọi vào.
+ */
+async function executePaidOrderFulfillment(
+  env: Env,
+  order: { id: string; order_code: string },
+  nowMs?: number,
+): Promise<OrderStatus | null> {
+  try {
+    return await fulfillOrder(env, order.id, nowMs);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error('Paid order was not delivered', { orderId: order.id, error: detail });
+    await sendStructuredAdminAlert(env, {
+      icon: '🚨',
+      title: 'LỖI GIAO ĐƠN ĐÃ THANH TOÁN',
+      fields: [
+        { label: 'Mã đơn', value: order.order_code, code: true },
+        { label: 'Trạng thái', value: 'Đã nhận tiền nhưng giao hàng lỗi' },
+        { label: 'Chi tiết lỗi', value: detail.slice(0, 300) },
+      ],
+      action: 'Kiểm tra và xử lý đơn',
+      actionLabel: 'Quản trị → Đơn hàng',
+      actionPath: '/admin/orders',
+      buttons: [[{ text: '🔄 Thử giao lại đơn', callback_data: `or:${order.id}` }]],
+    });
+    return null;
+  }
+}
+
+/**
+ * Chiếm cờ fulfillment_due nguyên tử và giao ngay một đơn đã thanh toán; nhiều lượt gọi cùng lúc chỉ có một lượt thực thi.
+ */
+export async function claimAndFulfillPaidOrder(
+  env: Env,
+  orderId: string,
+  nowMs?: number,
+): Promise<OrderStatus | null> {
+  const claimed = await env.DB.prepare(
+    `UPDATE orders
+     SET fulfillment_due = 0
+     WHERE id = ?1 AND payment_status = 'paid' AND fulfillment_due = 1
+     RETURNING id, order_code`,
+  )
+    .bind(orderId)
+    .first<{ id: string; order_code: string }>();
+  if (!claimed) {
+    return null;
+  }
+  return executePaidOrderFulfillment(env, claimed, nowMs);
+}
+
+/**
+ * Đảm bảo đơn đã được giao nếu còn cờ fulfillment_due, đồng thời báo trạng thái sẵn sàng để trang chờ chuyển đúng lúc.
+ */
+export async function ensurePaidOrderFulfilledAndCheckReadiness(
+  env: Env,
+  orderId: string,
+  nowMs: number = Date.now(),
+): Promise<OrderFulfillmentReadiness> {
+  let order = await env.DB.prepare(
+    'SELECT id, status, payment_status, fulfillment_due, paid_at FROM orders WHERE id = ?1',
+  )
+    .bind(orderId)
+    .first<{
+      id: string;
+      status: OrderStatus;
+      payment_status: string;
+      fulfillment_due: number;
+      paid_at: number | null;
+    }>();
+
+  if (!order) {
+    return { orderStatus: null, fulfillmentReady: true };
+  }
+
+  if (order.payment_status === 'paid' && order.fulfillment_due === 1) {
+    await claimAndFulfillPaidOrder(env, order.id, nowMs);
+    order = await env.DB.prepare(
+      'SELECT id, status, payment_status, fulfillment_due, paid_at FROM orders WHERE id = ?1',
+    )
+      .bind(orderId)
+      .first<{
+        id: string;
+        status: OrderStatus;
+        payment_status: string;
+        fulfillment_due: number;
+        paid_at: number | null;
+      }>();
+    if (!order) {
+      return { orderStatus: null, fulfillmentReady: true };
+    }
+  }
+
+  if (order.status !== 'preparing') {
+    return { orderStatus: order.status, fulfillmentReady: true };
+  }
+
+  const state = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM order_items WHERE order_id = ?1 AND fulfillment_mode != 'manual') AS auto_items,
+       (SELECT COUNT(*) FROM tickets WHERE order_id = ?1 AND category = 'fulfillment_issue') AS issue_tickets,
+       (SELECT COUNT(*) FROM supplier_purchases WHERE order_id = ?1 AND status = 'pending_call') AS pending_calls,
+       (SELECT COUNT(*) FROM supplier_purchases WHERE order_id = ?1 AND status IN ('processing', 'uncertain', 'escalated_ticket')) AS settled_purchases`,
+  )
+    .bind(order.id)
+    .first<{
+      auto_items: number;
+      issue_tickets: number;
+      pending_calls: number;
+      settled_purchases: number;
+    }>();
+
+  const autoItems = Number(state?.auto_items ?? 0);
+  const issueTickets = Number(state?.issue_tickets ?? 0);
+  const pendingCalls = Number(state?.pending_calls ?? 0);
+  const settledPurchases = Number(state?.settled_purchases ?? 0);
+  const withinGraceWindow =
+    order.paid_at !== null && nowMs - order.paid_at < FULFILLMENT_GRACE_WINDOW_MS;
+  const stillInFlight =
+    autoItems > 0 &&
+    issueTickets === 0 &&
+    withinGraceWindow &&
+    (pendingCalls > 0 || settledPurchases === 0);
+
+  return { orderStatus: order.status, fulfillmentReady: !stillInFlight };
+}
+
+/**
+ * Giao dự phòng các đơn còn cờ fulfillment_due = 1 trong cron mỗi phút.
  */
 export async function fulfillPaidOrders(env: Env): Promise<void> {
   // Hạ cờ ngay lúc lấy ra, nên hai lượt cron chồng nhau không giao cùng một đơn hai lần.
@@ -381,25 +522,7 @@ export async function fulfillPaidOrders(env: Env): Promise<void> {
      RETURNING id, order_code`,
   ).all<{ id: string; order_code: string }>();
   for (const order of due.results) {
-    try {
-      await fulfillOrder(env, order.id);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      console.error('Paid order was not delivered', { orderId: order.id, error: detail });
-      await sendStructuredAdminAlert(env, {
-        icon: '🚨',
-        title: 'LỖI GIAO ĐƠN ĐÃ THANH TOÁN',
-        fields: [
-          { label: 'Mã đơn', value: order.order_code, code: true },
-          { label: 'Trạng thái', value: 'Đã nhận tiền nhưng giao hàng lỗi' },
-          { label: 'Chi tiết lỗi', value: detail.slice(0, 300) },
-        ],
-        action: 'Kiểm tra và xử lý đơn',
-        actionLabel: 'Quản trị → Đơn hàng',
-        actionPath: '/admin/orders',
-        buttons: [[{ text: '🔄 Thử giao lại đơn', callback_data: `or:${order.id}` }]],
-      });
-    }
+    await executePaidOrderFulfillment(env, order);
   }
 }
 
@@ -729,7 +852,10 @@ export async function toCustomerOrderDetail(
     paymentIntent: paymentIntent
       ? {
           id: paymentIntent.id,
-          status: paymentIntent.status,
+          status:
+            paymentIntent.status === 'pending' && Number(paymentIntent.expires_at) <= nowMs
+              ? 'expired'
+              : paymentIntent.status,
           originalVnd: paymentIntent.original_vnd,
           discountVnd: paymentIntent.discount_vnd,
           payableVnd: paymentIntent.payable_vnd,

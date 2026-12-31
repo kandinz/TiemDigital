@@ -223,7 +223,7 @@ CREATE TABLE IF NOT EXISTS orders (
   delivered_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  -- 1 from the moment a bank transfer pays the order until the cron starts delivering it.
+  -- 1 from the moment a bank transfer pays the order until immediate fulfillment or cron claims it.
   fulfillment_due INTEGER NOT NULL DEFAULT 0 CHECK (fulfillment_due IN (0, 1)),
   UNIQUE(user_id, idempotency_key)
 );
