@@ -280,8 +280,33 @@ export function AdminStock() {
           onClose={() => setImportOpen(false)}
           size="lg"
           dismissOnBackdrop={false}
+          onSubmit={handleImport}
+          footer={
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                Mỗi dòng là một item, tối đa 500 dòng/lần. Đang có{' '}
+                <strong className="font-mono-num">{lineCount}</strong> dòng.
+              </span>
+              <div className="ml-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(false)}
+                  className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting || !productId || lineCount === 0 || lineCount > 500}
+                  className="btn-primary cursor-pointer px-4 py-2 text-sm"
+                >
+                  {submitting ? 'Đang mã hóa...' : 'Thêm vào kho'}
+                </button>
+              </div>
+            </div>
+          }
         >
-          <form onSubmit={handleImport} className="space-y-3.5">
+          <div className="space-y-3.5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[2fr_1fr]">
               <label className="block space-y-1">
                 <span className="text-xs font-medium text-zinc-500">Sản phẩm</span>
@@ -317,20 +342,7 @@ export function AdminStock() {
               placeholder="Mỗi dòng một tài khoản hoặc key bản quyền..."
               className="input-field font-mono-num text-xs"
             />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                Mỗi dòng là một item, tối đa 500 dòng/lần. Đang có{' '}
-                <strong className="font-mono-num">{lineCount}</strong> dòng.
-              </span>
-              <button
-                type="submit"
-                disabled={submitting || !productId || lineCount === 0 || lineCount > 500}
-                className="btn-primary cursor-pointer px-4 py-2 text-sm"
-              >
-                {submitting ? 'Đang mã hóa...' : 'Thêm vào kho'}
-              </button>
-            </div>
-          </form>
+          </div>
         </Modal>
       )}
     </>

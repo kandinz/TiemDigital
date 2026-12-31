@@ -1048,8 +1048,23 @@ export function AdminProducts() {
           title={editingId ? 'Chỉnh sửa sản phẩm' : 'Tạo sản phẩm mới'}
           onClose={() => setFormOpen(false)}
           size="xl"
+          onSubmit={handleSave}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Hủy
+              </button>
+              <button type="submit" className="btn-primary cursor-pointer px-5 py-2 text-sm">
+                Lưu sản phẩm
+              </button>
+            </div>
+          }
         >
-          <form onSubmit={handleSave} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div className="space-y-3 rounded-2xl border border-cyan-500/25 bg-cyan-500/[0.04] p-4 sm:col-span-2 dark:border-cyan-400/25 dark:bg-cyan-400/[0.05]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
@@ -1454,19 +1469,7 @@ export function AdminProducts() {
                 />
               </>
             )}
-            <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
-              <button
-                type="button"
-                onClick={() => setFormOpen(false)}
-                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
-              >
-                Hủy
-              </button>
-              <button type="submit" className="btn-primary cursor-pointer px-5 py-2 text-sm">
-                Lưu sản phẩm
-              </button>
-            </div>
-          </form>
+          </div>
         </Modal>
       )}
 
@@ -1475,17 +1478,8 @@ export function AdminProducts() {
           title={`Nguồn NCC: ${offerProduct.name}`}
           onClose={() => setOfferProduct(null)}
           size="xl"
-        >
-          <div className="space-y-4">
-            <SupplierOfferLinker
-              offers={modalOffers}
-              onChangeOffers={setModalOffers}
-              suppliers={suppliers}
-              catalog={catalogState}
-              onLoadCatalog={(supplierId) => void loadAllSupplierCatalog(supplierId, true)}
-            />
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+          footer={
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 disabled={syncingOffersId === offerProduct.id || offerProduct.offers.length === 0}
@@ -1499,7 +1493,7 @@ export function AdminProducts() {
                 />
                 Kiểm tra tồn &amp; giá ngay
               </button>
-              <div className="flex items-center gap-2">
+              <div className="ml-auto flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setOfferProduct(null)}
@@ -1517,29 +1511,24 @@ export function AdminProducts() {
                 </button>
               </div>
             </div>
-          </div>
+          }
+        >
+          <SupplierOfferLinker
+            offers={modalOffers}
+            onChangeOffers={setModalOffers}
+            suppliers={suppliers}
+            catalog={catalogState}
+            onLoadCatalog={(supplierId) => void loadAllSupplierCatalog(supplierId, true)}
+          />
         </Modal>
       )}
 
       {deleteTarget && (
-        <Modal title="Xác nhận xóa sản phẩm" onClose={() => setDeleteTarget(null)} size="md">
-          <div className="space-y-4">
-            <p className="text-sm text-zinc-700 dark:text-zinc-300">
-              Bạn có chắc chắn muốn xóa sản phẩm <strong>{deleteTarget.name}</strong>? Hành động này không thể hoàn tác.
-            </p>
-            {(deleteTarget.stockAvailable > 0 || deleteTarget.offers.length > 0) && (
-              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-200">
-                Lưu ý: Sản phẩm này đang có{' '}
-                {deleteTarget.stockAvailable > 0 && (
-                  <strong>{deleteTarget.stockAvailable} mục kho chưa bán</strong>
-                )}
-                {deleteTarget.stockAvailable > 0 && deleteTarget.offers.length > 0 && ' và '}
-                {deleteTarget.offers.length > 0 && (
-                  <strong>{deleteTarget.offers.length} liên kết NCC</strong>
-                )}
-                ; tất cả sẽ bị xóa theo.
-              </div>
-            )}
+        <Modal
+          title="Xác nhận xóa sản phẩm"
+          onClose={() => setDeleteTarget(null)}
+          size="md"
+          footer={
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1557,6 +1546,25 @@ export function AdminProducts() {
                 {deleting ? 'Đang xóa...' : 'Xóa sản phẩm'}
               </button>
             </div>
+          }
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-zinc-700 dark:text-zinc-300">
+              Bạn có chắc chắn muốn xóa sản phẩm <strong>{deleteTarget.name}</strong>? Hành động này không thể hoàn tác.
+            </p>
+            {(deleteTarget.stockAvailable > 0 || deleteTarget.offers.length > 0) && (
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-200">
+                Lưu ý: Sản phẩm này đang có{' '}
+                {deleteTarget.stockAvailable > 0 && (
+                  <strong>{deleteTarget.stockAvailable} mục kho chưa bán</strong>
+                )}
+                {deleteTarget.stockAvailable > 0 && deleteTarget.offers.length > 0 && ' và '}
+                {deleteTarget.offers.length > 0 && (
+                  <strong>{deleteTarget.offers.length} liên kết NCC</strong>
+                )}
+                ; tất cả sẽ bị xóa theo.
+              </div>
+            )}
           </div>
         </Modal>
       )}

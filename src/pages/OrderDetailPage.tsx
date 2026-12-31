@@ -300,8 +300,26 @@ export function OrderDetailPage({ orderId }: { orderId: string }) {
       ))}
 
       {claimUnitId && (
-        <Modal title="Gửi yêu cầu bảo hành" onClose={() => setClaimUnitId(null)}>
-          <form onSubmit={handleSubmitClaim} className="space-y-4">
+        <Modal
+          title="Gửi yêu cầu bảo hành"
+          onClose={() => setClaimUnitId(null)}
+          onSubmit={handleSubmitClaim}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setClaimUnitId(null)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Hủy
+              </button>
+              <button type="submit" disabled={claimSubmitting} className="btn-primary cursor-pointer px-4 py-2 text-sm">
+                {claimSubmitting ? 'Đang gửi...' : 'Gửi ticket bảo hành'}
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-sm font-medium">Lý do</label>
               <select
@@ -336,19 +354,7 @@ export function OrderDetailPage({ orderId }: { orderId: string }) {
                 className="block w-full text-xs text-zinc-500 file:mr-3 file:rounded-lg file:border-0 file:bg-zinc-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-zinc-900 dark:text-zinc-400 dark:file:bg-zinc-800 dark:file:text-zinc-100"
               />
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setClaimUnitId(null)}
-                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
-              >
-                Hủy
-              </button>
-              <button type="submit" disabled={claimSubmitting} className="btn-primary cursor-pointer px-4 py-2 text-sm">
-                {claimSubmitting ? 'Đang gửi...' : 'Gửi ticket bảo hành'}
-              </button>
-            </div>
-          </form>
+          </div>
         </Modal>
       )}
     </div>

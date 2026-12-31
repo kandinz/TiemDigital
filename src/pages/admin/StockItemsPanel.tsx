@@ -413,8 +413,32 @@ export function StockItemsPanel({
       )}
 
       {editing && (
-        <Modal title="Sửa item trong kho" onClose={() => setEditing(null)} size="lg" dismissOnBackdrop={false}>
-          <form onSubmit={handleSave} className="space-y-3.5">
+        <Modal
+          title="Sửa item trong kho"
+          onClose={() => setEditing(null)}
+          size="lg"
+          dismissOnBackdrop={false}
+          onSubmit={handleSave}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={busy || !draft.payload.trim()}
+                className="btn-primary cursor-pointer px-4 py-2 text-sm"
+              >
+                {busy ? 'Đang lưu...' : 'Lưu'}
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3.5">
             <p className="text-xs text-zinc-500 dark:text-zinc-400">{editing.productName}</p>
             <label className="block space-y-1">
               <span className="text-xs font-medium text-zinc-500">Nội dung tài khoản / key</span>
@@ -450,37 +474,15 @@ export function StockItemsPanel({
                 </select>
               </label>
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                disabled={busy || !draft.payload.trim()}
-                className="btn-primary cursor-pointer px-4 py-2 text-sm"
-              >
-                {busy ? 'Đang lưu...' : 'Lưu'}
-              </button>
-            </div>
-          </form>
+          </div>
         </Modal>
       )}
 
       {deleteIds && (
-        <Modal title="Xác nhận xóa item" onClose={() => setDeleteIds(null)}>
-          <div className="space-y-4">
-            <p className="text-sm text-zinc-700 dark:text-zinc-300">
-              Xóa <strong>{deleteIds.length} item</strong> khỏi kho? Hành động này không thể hoàn tác.
-            </p>
-            {deleteIds.length === 1 && showPayload && (
-              <p className={`${ADMIN_CARD_CLASS} font-code break-all px-3 py-2 text-xs`}>
-                {items.find((item) => item.id === deleteIds[0])?.payload ?? 'Không giải mã được'}
-              </p>
-            )}
+        <Modal
+          title="Xác nhận xóa item"
+          onClose={() => setDeleteIds(null)}
+          footer={
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -498,6 +500,17 @@ export function StockItemsPanel({
                 {busy ? 'Đang xóa...' : 'Xóa'}
               </button>
             </div>
+          }
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-zinc-700 dark:text-zinc-300">
+              Xóa <strong>{deleteIds.length} item</strong> khỏi kho? Hành động này không thể hoàn tác.
+            </p>
+            {deleteIds.length === 1 && showPayload && (
+              <p className={`${ADMIN_CARD_CLASS} font-code break-all px-3 py-2 text-xs`}>
+                {items.find((item) => item.id === deleteIds[0])?.payload ?? 'Không giải mã được'}
+              </p>
+            )}
           </div>
         </Modal>
       )}

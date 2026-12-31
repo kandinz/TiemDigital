@@ -833,6 +833,21 @@ export function AdminSuppliers() {
           title={liveEditing ? `Chỉnh sửa NCC: ${liveEditing.name}` : 'Thêm nhà cung cấp mới'}
           onClose={() => setFormOpen(false)}
           size="lg"
+          onSubmit={handleSave}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Hủy
+              </button>
+              <button type="submit" disabled={saving} className="btn-primary cursor-pointer px-5 py-2 text-sm">
+                {saving ? 'Đang lưu...' : 'Lưu nhà cung cấp'}
+              </button>
+            </div>
+          }
         >
           {liveEditing && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-950/60">
@@ -854,7 +869,7 @@ export function AdminSuppliers() {
               </button>
             </div>
           )}
-          <form onSubmit={handleSave} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div className="space-y-1">
               <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Mã NCC</label>
               <input
@@ -995,36 +1010,17 @@ export function AdminSuppliers() {
               />
               Cho phép thử lại khi timeout
             </label>
-            <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
-              <button
-                type="button"
-                onClick={() => setFormOpen(false)}
-                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
-              >
-                Hủy
-              </button>
-              <button type="submit" disabled={saving} className="btn-primary cursor-pointer px-5 py-2 text-sm">
-                {saving ? 'Đang lưu...' : 'Lưu nhà cung cấp'}
-              </button>
-            </div>
-          </form>
+          </div>
         </Modal>
       )}
 
       {bulkOpen && (
-        <Modal title="Nhập nhà cung cấp hàng loạt (JSON)" onClose={() => setBulkOpen(false)} size="lg">
-          <form onSubmit={handleBulkSubmit} className="space-y-4">
-            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              Dán mảng JSON các NCC (tối đa 100 mục). Hệ thống tự thêm mới hoặc cập nhật theo <code>code</code>, mã hóa <code>apiKey</code> bằng AES-256-GCM và giữ nguyên key cũ nếu để trống.
-            </p>
-            <textarea
-              required
-              rows={10}
-              value={bulkText}
-              onChange={(e) => setBulkText(e.target.value)}
-              placeholder={`[\n  {\n    "code": "aitools",\n    "name": "AI TOOLS",\n    "adapterKey": "aitools",\n    "capabilityGroup": "key_and_lookup",\n    "baseUrl": "https://canboso.com",\n    "apiKey": "..."\n  }\n]`}
-              className="input-field font-mono-num text-xs"
-            />
+        <Modal
+          title="Nhập nhà cung cấp hàng loạt (JSON)"
+          onClose={() => setBulkOpen(false)}
+          size="lg"
+          onSubmit={handleBulkSubmit}
+          footer={
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1037,16 +1033,30 @@ export function AdminSuppliers() {
                 {bulkSaving ? 'Đang nhập...' : 'Nhập & mã hóa'}
               </button>
             </div>
-          </form>
+          }
+        >
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              Dán mảng JSON các NCC (tối đa 100 mục). Hệ thống tự thêm mới hoặc cập nhật theo <code>code</code>, mã hóa <code>apiKey</code> bằng AES-256-GCM và giữ nguyên key cũ nếu để trống.
+            </p>
+            <textarea
+              required
+              rows={10}
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={`[\n  {\n    "code": "aitools",\n    "name": "AI TOOLS",\n    "adapterKey": "aitools",\n    "capabilityGroup": "key_and_lookup",\n    "baseUrl": "https://canboso.com",\n    "apiKey": "..."\n  }\n]`}
+              className="input-field font-mono-num text-xs"
+            />
+          </div>
         </Modal>
       )}
 
       {deleteTarget && (
-        <Modal title="Xác nhận xóa nhà cung cấp" onClose={() => setDeleteTarget(null)} size="md">
-          <div className="space-y-4">
-            <p className="text-sm text-zinc-600 dark:text-zinc-300">
-              Bạn chắc chắn muốn xóa nhà cung cấp <strong>{deleteTarget.name}</strong> ({deleteTarget.code})? Chỉ có thể xóa khi chưa có sản phẩm hay lịch sử mua hàng tham chiếu.
-            </p>
+        <Modal
+          title="Xác nhận xóa nhà cung cấp"
+          onClose={() => setDeleteTarget(null)}
+          size="md"
+          footer={
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1063,7 +1073,11 @@ export function AdminSuppliers() {
                 Xóa NCC
               </button>
             </div>
-          </div>
+          }
+        >
+          <p className="text-sm text-zinc-600 dark:text-zinc-300">
+            Bạn chắc chắn muốn xóa nhà cung cấp <strong>{deleteTarget.name}</strong> ({deleteTarget.code})? Chỉ có thể xóa khi chưa có sản phẩm hay lịch sử mua hàng tham chiếu.
+          </p>
         </Modal>
       )}
 
@@ -1072,6 +1086,17 @@ export function AdminSuppliers() {
           title={`Danh mục ${catalogView.supplierName} (${catalogView.items.length} SP)`}
           onClose={() => setCatalogView(null)}
           size="xl"
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCatalogView(null)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Đóng
+              </button>
+            </div>
+          }
         >
           <div className="space-y-3">
             {liveCatalogSupplier && (

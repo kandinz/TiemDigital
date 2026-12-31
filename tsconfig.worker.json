@@ -16,5 +16,5 @@
     "skipLibCheck": true
   },
   "include": ["workers", "functions", "tests"],
-  "exclude": ["tests/api-client.test.ts"]
+  "exclude": ["tests/api-client.test.ts", "tests/modal.test.ts"]
 }

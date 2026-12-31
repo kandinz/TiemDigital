@@ -81,8 +81,26 @@ export function TicketsPage() {
       </div>
 
       {showNew && (
-        <Modal title="Tạo ticket hỗ trợ mới" onClose={() => setShowNew(false)}>
-          <form onSubmit={handleCreate} className="space-y-4">
+        <Modal
+          title="Tạo ticket hỗ trợ mới"
+          onClose={() => setShowNew(false)}
+          onSubmit={handleCreate}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowNew(false)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Hủy
+              </button>
+              <button type="submit" className="btn-primary cursor-pointer px-4 py-2 text-sm">
+                Gửi ticket
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-sm font-medium">Tiêu đề</label>
               <input
@@ -105,19 +123,7 @@ export function TicketsPage() {
               />
             </div>
             {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowNew(false)}
-                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
-              >
-                Hủy
-              </button>
-              <button type="submit" className="btn-primary cursor-pointer px-4 py-2 text-sm">
-                Gửi ticket
-              </button>
-            </div>
-          </form>
+          </div>
         </Modal>
       )}
 

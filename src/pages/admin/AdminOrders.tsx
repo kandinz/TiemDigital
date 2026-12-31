@@ -127,6 +127,9 @@ export function AdminOrders() {
 
   const hasUnverifiedPurchase =
     detail?.supplierPurchases.some((p) => p.status === 'escalated_ticket') ?? false;
+  const canManualDeliver = Boolean(
+    detail && detail.order.paymentStatus === 'paid' && detail.order.status !== 'delivered',
+  );
 
   const handleRetry = async (id: string) => {
     if (retrying) return;
@@ -276,7 +279,28 @@ export function AdminOrders() {
       )}
 
       {detail && (
-        <Modal title={`Đơn ${detail.order.orderCode}`} onClose={() => setDetail(null)} size="lg">
+        <Modal
+          title={`Đơn ${detail.order.orderCode}`}
+          onClose={() => setDetail(null)}
+          size="lg"
+          onSubmit={canManualDeliver ? handleManualDeliver : undefined}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDetail(null)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Đóng
+              </button>
+              {canManualDeliver && (
+                <button type="submit" className="btn-primary cursor-pointer px-4 py-2 text-sm">
+                  Giao tay ngay
+                </button>
+              )}
+            </div>
+          }
+        >
           <div className="space-y-5">
             <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
               <div className="rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950/60">
@@ -367,7 +391,7 @@ export function AdminOrders() {
                   <RefreshCw className="h-3.5 w-3.5" />{' '}
                   {retrying ? 'Đang giao lại...' : 'Thử giao lại tự động (kho / NCC)'}
                 </button>
-                <form onSubmit={handleManualDeliver} className="space-y-2">
+                <div className="space-y-2">
                   <select
                     value={selectedItemId}
                     onChange={(e) => setSelectedItemId(e.target.value)}
@@ -387,10 +411,7 @@ export function AdminOrders() {
                     placeholder="Dán tài khoản/key giao tay (mỗi dòng 1 món)..."
                     className="input-field font-mono-num text-xs"
                   />
-                  <button type="submit" className="btn-primary cursor-pointer px-4 py-2 text-xs">
-                    Giao tay ngay
-                  </button>
-                </form>
+                </div>
               </div>
             )}
           </div>

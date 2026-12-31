@@ -446,8 +446,23 @@ export function AdminCategories() {
           title={editingId ? 'Chỉnh sửa danh mục' : 'Thêm danh mục mới'}
           onClose={() => setFormOpen(false)}
           size="md"
+          onSubmit={handleSave}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Hủy
+              </button>
+              <button type="submit" disabled={saving} className="btn-primary cursor-pointer px-5 py-2 text-sm">
+                {saving ? 'Đang lưu...' : editingId ? 'Cập nhật' : 'Thêm danh mục'}
+              </button>
+            </div>
+          }
         >
-          <form onSubmit={handleSave} className="space-y-3.5">
+          <div className="space-y-3.5">
             <LogoUploader
               value={form.logoUrl}
               onChange={(url) => setForm((prev) => ({ ...prev, logoUrl: url }))}
@@ -527,28 +542,16 @@ export function AdminCategories() {
               />
               Hiển thị danh mục này trên cửa hàng
             </label>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setFormOpen(false)}
-                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
-              >
-                Hủy
-              </button>
-              <button type="submit" disabled={saving} className="btn-primary cursor-pointer px-5 py-2 text-sm">
-                {saving ? 'Đang lưu...' : editingId ? 'Cập nhật' : 'Thêm danh mục'}
-              </button>
-            </div>
-          </form>
+          </div>
         </Modal>
       )}
 
       {deleteTarget && (
-        <Modal title="Xác nhận xóa danh mục" onClose={() => setDeleteTarget(null)} size="md">
-          <div className="space-y-4">
-            <p className="text-sm text-zinc-700 dark:text-zinc-300">
-              Bạn có chắc chắn muốn xóa danh mục <strong>{deleteTarget.name}</strong>? Hành động này không thể hoàn tác.
-            </p>
+        <Modal
+          title="Xác nhận xóa danh mục"
+          onClose={() => setDeleteTarget(null)}
+          size="md"
+          footer={
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -566,7 +569,11 @@ export function AdminCategories() {
                 {deleting ? 'Đang xóa...' : 'Xóa danh mục'}
               </button>
             </div>
-          </div>
+          }
+        >
+          <p className="text-sm text-zinc-700 dark:text-zinc-300">
+            Bạn có chắc chắn muốn xóa danh mục <strong>{deleteTarget.name}</strong>? Hành động này không thể hoàn tác.
+          </p>
         </Modal>
       )}
     </>

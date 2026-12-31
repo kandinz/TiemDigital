@@ -261,8 +261,23 @@ export function AdminUsers() {
           title={`Điều chỉnh ví: ${adjustTarget.username ?? adjustTarget.name}`}
           onClose={() => setAdjustTarget(null)}
           size="md"
+          onSubmit={handleAdjust}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAdjustTarget(null)}
+                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
+              >
+                Hủy
+              </button>
+              <button type="submit" disabled={submitting} className="btn-primary cursor-pointer px-5 py-2 text-sm">
+                {submitting ? 'Đang xử lý...' : 'Xác nhận'}
+              </button>
+            </div>
+          }
         >
-          <form onSubmit={handleAdjust} className="space-y-4">
+          <div className="space-y-4">
             <div className="rounded-xl bg-zinc-50 p-3 text-xs text-zinc-600 dark:bg-zinc-950/60 dark:text-zinc-300">
               Số dư hiện tại:{' '}
               <strong className="font-mono-num">{formatVnd(adjustTarget.balanceVnd)}</strong>
@@ -292,19 +307,7 @@ export function AdminUsers() {
               placeholder="Lý do bắt buộc (lưu nhật ký kiểm toán)"
               className="input-field"
             />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setAdjustTarget(null)}
-                className="btn-secondary cursor-pointer px-4 py-2 text-sm"
-              >
-                Hủy
-              </button>
-              <button type="submit" disabled={submitting} className="btn-primary cursor-pointer px-5 py-2 text-sm">
-                {submitting ? 'Đang xử lý...' : 'Xác nhận'}
-              </button>
-            </div>
-          </form>
+          </div>
         </Modal>
       )}
     </>
