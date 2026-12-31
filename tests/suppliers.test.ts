@@ -229,10 +229,10 @@ describe('Multi-Supplier Orchestration & No-Auto-Refund Policy', () => {
       .bind('prod_capcut_pro')
       .first<{ sale_status: string; pause_reason: string | null }>();
     expect(afterOos).toEqual({ sale_status: 'out_of_stock', pause_reason: AUTO_SUPPLIER_OOS_REASON });
-    expect(ctx.alerts.filter((a) => a.includes('[OUT_OF_STOCK]'))).toHaveLength(1);
+    expect(ctx.alerts.filter((a) => a.includes('SẢN PHẨM TỰ CHUYỂN HẾT HÀNG'))).toHaveLength(1);
 
     await syncActiveSupplierPrices(ctx.env, 1_060_000);
-    expect(ctx.alerts.filter((a) => a.includes('[OUT_OF_STOCK]'))).toHaveLength(1);
+    expect(ctx.alerts.filter((a) => a.includes('SẢN PHẨM TỰ CHUYỂN HẾT HÀNG'))).toHaveLength(1);
 
     currentStock = 8;
     available = true;
@@ -243,7 +243,7 @@ describe('Multi-Supplier Orchestration & No-Auto-Refund Policy', () => {
       .bind('prod_capcut_pro')
       .first<{ sale_status: string; pause_reason: string | null }>();
     expect(afterRestock).toEqual({ sale_status: 'active', pause_reason: null });
-    expect(ctx.alerts.filter((a) => a.includes('[RESTOCKED]'))).toHaveLength(1);
+    expect(ctx.alerts.filter((a) => a.includes('CÓ HÀNG TRỞ LẠI · ĐÃ MỞ BÁN'))).toHaveLength(1);
 
     const savedOffer = await ctx.env.DB.prepare(
       'SELECT stock_count, original_price, original_currency, external_product_name FROM product_offers WHERE id = ?1',
@@ -323,10 +323,10 @@ describe('Multi-Supplier Orchestration & No-Auto-Refund Policy', () => {
       .first<{ sale_status: string; cost_vnd: number }>();
     expect(prod?.sale_status).toBe('active');
     expect(prod?.cost_vnd).toBe(44_000);
-    expect(ctx.alerts.filter((a) => a.includes('[SUPPLIER_FALLBACK]'))).toHaveLength(1);
+    expect(ctx.alerts.filter((a) => a.includes('ĐANG DÙNG NGUỒN NCC DỰ PHÒNG'))).toHaveLength(1);
 
     await syncActiveSupplierPrices(ctx.env, 2_060_000);
-    expect(ctx.alerts.filter((a) => a.includes('[SUPPLIER_FALLBACK]'))).toHaveLength(1);
+    expect(ctx.alerts.filter((a) => a.includes('ĐANG DÙNG NGUỒN NCC DỰ PHÒNG'))).toHaveLength(1);
   });
 
   it('does not falsely mark product out_of_stock or zero cost on transient supplier error', async () => {
@@ -420,7 +420,7 @@ describe('Multi-Supplier Orchestration & No-Auto-Refund Policy', () => {
       .bind('prod_capcut_pro')
       .first<{ sale_status: string }>();
     expect(prod?.sale_status).toBe('out_of_stock');
-    expect(ctx.alerts.some((a) => a.includes('[OUT_OF_STOCK]'))).toBe(true);
+    expect(ctx.alerts.some((a) => a.includes('HẾT NGUỒN NCC KHI GIAO ĐƠN'))).toBe(true);
   });
 
   it('parses boolean availability, dual VND+USD price, and transient error cleanly in factory adapter', async () => {

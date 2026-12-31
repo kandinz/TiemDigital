@@ -144,6 +144,7 @@ describe('22 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
     expect(purchase?.status).toBe('escalated_ticket');
     const ticket = await ctx.env.DB.prepare(`SELECT category, status FROM tickets WHERE category = 'fulfillment_issue'`).first<{ category: string; status: string }>();
     expect(ticket?.status).toBe('open');
+    expect(ctx.alerts.some((a) => a.includes('SỰ CỐ NCC · CẦN KIỂM TRA THỦ CÔNG'))).toBe(true);
   });
 
   it('pollPendingSupplierPurchases finishes processing order and updates parent order status to delivered', async () => {

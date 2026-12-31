@@ -11,7 +11,7 @@ import { createDisplayCode, createId } from '../lib/ids.ts';
 import { encryptSecret } from '../lib/crypto.ts';
 import { isWarrantyEligible } from '../lib/warranty.ts';
 import { recordAuditLog } from './audit.ts';
-import { sendAdminTelegramAlert } from './notifications.ts';
+import { sendStructuredAdminAlert } from './notifications.ts';
 import type { DeliveredItemRow, OrderItemRow } from './orders.ts';
 import { creditWalletAtomic } from './wallet.ts';
 
@@ -159,11 +159,21 @@ export async function createCustomerTicket(
     .bind(ticketId)
     .first<TicketRow>();
 
-  await sendAdminTelegramAlert(
-    env,
-    `[TICKET] New ${params.category} ${ticketCode}: ${params.subject.trim()}`,
-    { ticketId, category: params.category },
-  );
+  const isWarranty = params.category === 'warranty_claim';
+  await sendStructuredAdminAlert(env, {
+    icon: '🎫',
+    title: isWarranty ? 'TICKET BẢO HÀNH MỚI' : 'TICKET HỖ TRỢ MỚI',
+    fields: [
+      { label: 'Mã ticket', value: ticketCode, code: true },
+      { label: 'Phân loại', value: isWarranty ? 'Yêu cầu bảo hành' : 'Hỗ trợ chung' },
+      { label: 'Mức ưu tiên', value: isWarranty ? 'Cao' : 'Bình thường' },
+      { label: 'Tiêu đề', value: params.subject.trim() },
+    ],
+    action: 'Phản hồi khách',
+    actionLabel: 'Quản trị → Ticket',
+    actionPath: '/admin/tickets',
+    context: { ticketId, category: params.category },
+  });
 
   return { ok: true, ticket: ticket! };
 }

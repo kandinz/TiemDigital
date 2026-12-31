@@ -10,8 +10,12 @@ import {
 } from '../../lib/settings.ts';
 import { recordAuditLog } from '../../services/audit.ts';
 import {
+  TELEGRAM_WEBHOOK_STATE_KEY,
+  deleteTelegramWebhook,
   detectTelegramChats,
+  ensureTelegramWebhook,
   fetchTelegramBotInfo,
+  formatTelegramTestMessage,
   sendTelegramMessage,
 } from '../../services/notifications.ts';
 
@@ -178,6 +182,9 @@ adminSettingsRoutes.put('/', async (c) => {
     return c.json({ error: 'Invalid Telegram bot token format' }, 400);
   }
 
+  const shouldDisableWebhook = Boolean(d.clearTelegramBotToken) || d.telegramAlertsEnabled === false;
+  const previousToken = shouldDisableWebhook ? await resolveInputOrSavedBotToken(c.env) : '';
+
   const nowMs = Date.now();
   const tasks: Promise<unknown>[] = [
     setSetting(c.env.DB, 'pricing.default_margin_pct', d.defaultMarginPct, admin.id, nowMs),
@@ -201,6 +208,23 @@ adminSettingsRoutes.put('/', async (c) => {
   await Promise.all(tasks);
 
   const settings = await readSettings(c.env.DB, c.env);
+  try {
+    if (shouldDisableWebhook) {
+      if (previousToken) {
+        await deleteTelegramWebhook(previousToken);
+      }
+      await deleteSetting(c.env.DB, TELEGRAM_WEBHOOK_STATE_KEY);
+    } else if (settings.telegramAlertsEnabled && settings.telegramHasBotToken && settings.telegramChatId) {
+      const effectiveToken = await resolveInputOrSavedBotToken(c.env);
+      if (effectiveToken) {
+        await ensureTelegramWebhook(c.env, effectiveToken, Boolean(trimmedToken));
+      }
+    }
+  } catch (error) {
+    console.warn('Telegram webhook sync failed during settings save', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
   await recordAuditLog(c.env.DB, {
     actorId: admin.id,
     actorRole: 'admin',
@@ -236,7 +260,7 @@ adminSettingsRoutes.post('/telegram/detect-chat', async (c) => {
   if (!botInfo.ok) {
     return c.json({ error: botInfo.error ?? 'Failed to verify Telegram bot token' }, 400);
   }
-  const detected = await detectTelegramChats(token);
+  const detected = await detectTelegramChats(token, c.env);
   if (!detected.ok) {
     return c.json({ error: detected.error ?? 'Failed to read Telegram updates' }, 400);
   }
@@ -280,11 +304,19 @@ adminSettingsRoutes.post('/telegram/test', async (c) => {
     return c.json({ error: botInfo.error ?? 'Invalid Telegram bot token' }, 400);
   }
 
-  const sent = await sendTelegramMessage(
-    token,
-    chatId,
-    '✅ [Tiệm Digital] Kết nối bot cảnh báo quản trị thành công! Hệ thống sẽ gửi thông báo nhanh qua kênh này khi có sự cố hoặc ticket mới.',
-  );
+  try {
+    await ensureTelegramWebhook(c.env, token, true);
+  } catch (error) {
+    console.warn('Telegram webhook registration failed during test', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  const testMessage = formatTelegramTestMessage(c.env.APP_ORIGIN);
+  const sent = await sendTelegramMessage(token, chatId, testMessage.text, {
+    parseMode: 'HTML',
+    replyMarkup: testMessage.replyMarkup,
+  });
   if (!sent.ok) {
     return c.json({ error: sent.error ?? 'Failed to send Telegram test message' }, 400);
   }

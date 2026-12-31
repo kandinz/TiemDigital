@@ -2,7 +2,7 @@ import type { Env, FulfillmentMode, OrderStatus, PaymentMethod, WarrantyType } f
 import { createDisplayCode, createId } from '../lib/ids.ts';
 import { decryptSecret } from '../lib/crypto.ts';
 import { calculateWarrantyExpiresAt, computeRemainingWarrantyDays } from '../lib/warranty.ts';
-import { sendAdminTelegramAlert } from './notifications.ts';
+import { sendStructuredAdminAlert } from './notifications.ts';
 import {
   PaymentRefusedError,
   releasePayment,
@@ -85,7 +85,7 @@ async function createOrderFulfillmentTicket(
     priority: 'normal' | 'high';
     nowMs: number;
   },
-): Promise<string> {
+): Promise<{ id: string; code: string }> {
   const ticketId = createId('tkt');
   const ticketCode = createDisplayCode('TKT');
   await db
@@ -116,7 +116,7 @@ async function createOrderFulfillmentTicket(
     .bind(createId('msg'), ticketId, params.description, params.nowMs)
     .run();
 
-  return ticketId;
+  return { id: ticketId, code: ticketCode };
 }
 
 /** Ghi lại số món đã giao của một dòng đơn theo đúng danh sách hàng đã giao. */
@@ -267,10 +267,20 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
         .bind(item.product_id)
         .first<{ cnt: number }>();
       if (prod && prod.low_stock_threshold > 0 && (stockCountRow?.cnt ?? 0) <= prod.low_stock_threshold) {
-        await sendAdminTelegramAlert(
-          env,
-          `[STOCK] Low stock alert: ${prod.name} has ${stockCountRow?.cnt ?? 0} available (threshold ${prod.low_stock_threshold})`,
-        );
+        await sendStructuredAdminAlert(env, {
+          icon: '⚠️',
+          title: 'KHO RIÊNG SẮP HẾT HÀNG',
+          fields: [
+            { label: 'Sản phẩm', value: prod.name },
+            {
+              label: 'Còn lại',
+              value: `${stockCountRow?.cnt ?? 0} mã (ngưỡng báo: ${prod.low_stock_threshold})`,
+            },
+          ],
+          action: 'Nhập thêm kho',
+          actionLabel: 'Quản trị → Kho hàng',
+          actionPath: '/admin/stock',
+        });
       }
     }
 
@@ -282,6 +292,7 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
           orderItem: {
             id: item.id,
             order_id: item.order_id,
+            order_code: order.order_code,
             product_id: item.product_id,
             product_name: item.product_name,
             unit_price_vnd: item.unit_price_vnd,
@@ -296,7 +307,7 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
         const inputInfo = item.customer_input_value
           ? ` Thông tin khách nhập: ${item.customer_input_value}.`
           : '';
-        const ticketId = await createOrderFulfillmentTicket(db, {
+        const ticket = await createOrderFulfillmentTicket(db, {
           userId: order.user_id,
           orderId,
           orderItemId: item.id,
@@ -305,12 +316,24 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
           description: `Đơn hàng ${order.order_code} đã thanh toán, cần admin thực hiện giao tay ${remaining} sản phẩm ${item.product_name}.${inputInfo}`,
           nowMs,
         });
-        await sendAdminTelegramAlert(
-          env,
-          `[MANUAL] New manual fulfillment order ${order.order_code} (${item.product_name} x${remaining}) -> ticket ${ticketId}`,
-        );
+        await sendStructuredAdminAlert(env, {
+          icon: '📦',
+          title: 'ĐƠN GIAO TAY MỚI',
+          fields: [
+            { label: 'Mã đơn', value: order.order_code, code: true },
+            { label: 'Sản phẩm', value: item.product_name },
+            { label: 'Số lượng', value: String(remaining) },
+            ...(item.customer_input_value
+              ? [{ label: 'Khách nhập', value: item.customer_input_value.slice(0, 120) }]
+              : []),
+            { label: 'Ticket', value: ticket.code, code: true },
+          ],
+          action: 'Thực hiện giao hàng',
+          actionLabel: 'Quản trị → Đơn hàng',
+          actionPath: '/admin/orders',
+        });
       } else {
-        const ticketId = await createOrderFulfillmentTicket(db, {
+        const ticket = await createOrderFulfillmentTicket(db, {
           userId: order.user_id,
           orderId,
           orderItemId: item.id,
@@ -319,10 +342,20 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
           description: `Kho riêng không đủ hàng để giao ${remaining} sản phẩm ${item.product_name}. Hệ thống không tự hoàn tiền; admin vui lòng bổ sung kho hoặc xử lý ticket.`,
           nowMs,
         });
-        await sendAdminTelegramAlert(
-          env,
-          `[STOCK] Out of stock for order ${order.order_code} (${item.product_name}, missing ${remaining}) -> ticket ${ticketId}`,
-        );
+        await sendStructuredAdminAlert(env, {
+          icon: '🚨',
+          title: 'HẾT KHO RIÊNG KHI GIAO ĐƠN',
+          fields: [
+            { label: 'Mã đơn', value: order.order_code, code: true },
+            { label: 'Sản phẩm', value: item.product_name },
+            { label: 'Còn thiếu', value: String(remaining) },
+            { label: 'Ticket', value: ticket.code, code: true },
+          ],
+          action: 'Nhập thêm kho hoặc xử lý',
+          actionLabel: 'Quản trị → Ticket',
+          actionPath: '/admin/tickets',
+          buttons: [[{ text: '🔄 Thử giao lại đơn', callback_data: `or:${orderId}` }]],
+        });
       }
     }
 
@@ -349,7 +382,19 @@ export async function fulfillPaidOrders(env: Env): Promise<void> {
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       console.error('Paid order was not delivered', { orderId: order.id, error: detail });
-      await sendAdminTelegramAlert(env, `[ORDER] Đơn ${order.order_code} đã nhận tiền nhưng giao hàng lỗi: ${detail}`);
+      await sendStructuredAdminAlert(env, {
+        icon: '🚨',
+        title: 'LỖI GIAO ĐƠN ĐÃ THANH TOÁN',
+        fields: [
+          { label: 'Mã đơn', value: order.order_code, code: true },
+          { label: 'Trạng thái', value: 'Đã nhận tiền nhưng giao hàng lỗi' },
+          { label: 'Chi tiết lỗi', value: detail.slice(0, 300) },
+        ],
+        action: 'Kiểm tra và xử lý đơn',
+        actionLabel: 'Quản trị → Đơn hàng',
+        actionPath: '/admin/orders',
+        buttons: [[{ text: '🔄 Thử giao lại đơn', callback_data: `or:${order.id}` }]],
+      });
     }
   }
 }

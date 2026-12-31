@@ -26,6 +26,7 @@ Mục `env.staging` trong `wrangler.worker.jsonc` mới là khung: tên miền v
 | `HUB_SECRET` | Có, từ 32 ký tự | Gọi hub và kiểm tra chữ ký báo tiền; trùng `SHOP_SECRET` của hub |
 | `TELEGRAM_BOT_TOKEN` | Không | Dự phòng khi chưa nhập bot trong trang Cài đặt |
 | `TELEGRAM_ADMIN_CHAT_ID` | Không | Dự phòng khi chưa nhập Chat ID trong trang Cài đặt |
+| `TELEGRAM_WEBHOOK_SECRET` | Không | Secret xác thực webhook nút duyệt Telegram; bỏ trống sẽ tự suy dẫn HMAC từ `DELIVERY_KEY` |
 
 Đặt hoặc đổi một secret:
 
@@ -161,19 +162,25 @@ Trước khi bật bán, mua thử một món rẻ nhất ở mỗi NCC. Adapter
 
 Cài ở `/admin/settings`: dán token bot, nhắn cho bot một tin, bấm dò Chat ID, lưu rồi gửi thử.
 
-| Nhãn | Nghĩa | Việc cần làm |
+Tin nhắn được định dạng bằng tiếng Việt dễ đọc (Telegram HTML) kèm nút mở nhanh trang quản trị khi `APP_ORIGIN` dùng HTTPS. Webhook `/api/telegram/webhook` được tự động đăng ký khi lưu cài đặt, bấm **Gửi tin thử**, hoặc khi gửi cảnh báo có nút bấm duyệt nhanh. Khi bấm **Dò Chat ID** mà gặp xung đột webhook (HTTP 409), hệ thống tự gỡ tạm webhook để đọc `getUpdates` rồi đăng ký lại ở bước lưu hoặc gửi thử.
+
+| Cảnh báo | Nghĩa | Thao tác nhanh trên Telegram |
 | --- | --- | --- |
-| `[CRITICAL]` | Số dư ví lệch sổ cái | Dừng cộng trừ ví tay, xem [Ví lệch sổ cái](#ví-lệch-sổ-cái) |
-| `[ERROR 500]` | API gặp lỗi chưa xử lý | Xem log Worker |
-| `[ORDER]` | Đơn đã nhận tiền nhưng giao lỗi | Xem [Đơn đã trả tiền nhưng chưa giao](#đơn-đã-trả-tiền-nhưng-chưa-giao) |
-| `[SUPPLIER]` | Lần mua không rõ kết quả, bị gián đoạn hoặc quá 24 giờ; hoặc số dư NCC thấp | Kiểm tra trên trang NCC, hoặc nạp thêm tiền |
-| `[SUPPLIER_FALLBACK]` | Nguồn chính hết hàng, đang dùng nguồn dự phòng | Xem lại giá vốn và lãi |
-| `[OUT_OF_STOCK]` | Mọi nguồn đều hết, sản phẩm tự chuyển hết hàng | Thêm nguồn hoặc chờ NCC có hàng |
-| `[RESTOCKED]` | NCC có hàng, sản phẩm tự mở bán lại | Không cần làm gì |
-| `[PRICING]` | Tạm ngừng bán vì giá vốn đổi quá 30% hoặc cao hơn giá bán | Duyệt giá ở trang sản phẩm |
-| `[STOCK]` | Kho riêng sắp hết hoặc không đủ giao | Nhập kho |
-| `[MANUAL]` | Có đơn giao tay | Giao trong trang đơn hàng hoặc ticket |
-| `[TICKET]` | Khách tạo ticket mới | Trả lời ở `/admin/tickets` |
+| `🚨 CẢNH BÁO KHẨN · LỆCH SỔ CÁI VÍ` | Số dư ví lệch sổ cái | Nút **Chạy đối soát lại**; dừng cộng trừ ví tay, xem [Ví lệch sổ cái](#ví-lệch-sổ-cái) |
+| `🚨 LỖI HỆ THỐNG · HTTP 500` | API gặp lỗi chưa xử lý | Xem log Worker bằng `wrangler tail` |
+| `🚨 LỖI GIAO ĐƠN ĐÃ THANH TOÁN` | Đơn đã nhận tiền nhưng giao lỗi | Nút **Thử giao lại đơn**; xem [Đơn đã trả tiền nhưng chưa giao](#đơn-đã-trả-tiền-nhưng-chưa-giao) |
+| `⚠️ SỐ DƯ NHÀ CUNG CẤP THẤP` | Số dư ví NCC xuống dưới ngưỡng cảnh báo | Nút **Kiểm tra lại số dư** hoặc nạp thêm tiền |
+| `🚨 GIAO DỊCH NCC KHÔNG RÕ KẾT QUẢ` | Lần mua lỗi mạng, đã khóa mua trùng và đang tự dò lại | Mở trang Ticket để theo dõi |
+| `🚨 SỰ CỐ NCC · CẦN KIỂM TRA THỦ CÔNG` | Gián đoạn kết nối ở NCC không có API tra cứu | Nút **Đã check NCC · Giao lại** (xác nhận 2 bước) |
+| `🚨 GIAO DỊCH NCC CẦN XÁC MINH` | Lần mua bị gián đoạn hoặc quá 24 giờ | Nút **Đã check NCC · Giao lại** (xác nhận 2 bước) |
+| `🔁 CHUYỂN NGUỒN DỰ PHÒNG KHI GIAO ĐƠN` / `🔁 ĐANG DÙNG NGUỒN NCC DỰ PHÒNG` | Nguồn chính hết hàng, đang dùng nguồn dự phòng | Mở trang Sản phẩm xem lại giá vốn và lãi |
+| `🚨 HẾT NGUỒN NCC KHI GIAO ĐƠN` | Mọi nguồn NCC đều hết/lỗi khi giao đơn | Nút **Thử giao lại đơn** hoặc xử lý ticket |
+| `⚠️ SẢN PHẨM TỰ CHUYỂN HẾT HÀNG` | Không còn nguồn NCC còn hàng, web tự chuyển Hết hàng | Nút **Đồng bộ lại NCC** |
+| `✅ CÓ HÀNG TRỞ LẠI · ĐÃ MỞ BÁN` | NCC có hàng lại, sản phẩm tự mở bán | Không cần làm gì |
+| `⚠️ TẠM NGỪNG BÁN · GIÁ VỐN BIẾN ĐỘNG` / `NGUY CƠ BÁN LỖ` | Giá vốn đổi quá 30% hoặc vượt giá bán cố định | Nút **Duyệt & bán …** / **Duyệt vốn · giữ …** / **Tăng giá lên …** hoặc **Chuyển hết hàng** |
+| `⚠️ KHO RIÊNG SẮP HẾT HÀNG` / `🚨 HẾT KHO RIÊNG KHI GIAO ĐƠN` | Kho riêng sắp hết hoặc không đủ giao | Nút **Thử giao lại đơn** (khi hết kho lúc giao) và nhập kho |
+| `📦 ĐƠN GIAO TAY MỚI` | Có đơn giao tay | Giao trong trang Đơn hàng |
+| `🎫 TICKET BẢO HÀNH MỚI` / `TICKET HỖ TRỢ MỚI` | Khách tạo ticket mới | Mở trang Ticket trả lời khách |
 
 Tin nhắn tiếp theo của khách trong ticket đã có thì không gửi cảnh báo, nên vẫn phải mở trang ticket hằng ngày.
 
@@ -194,7 +201,7 @@ npx wrangler tail --config wrangler.worker.jsonc --env production
    - NCC chắc chắn không bán: tích ô xác nhận rồi thử giao lại. Xác nhận sai thì sẽ mua hai lần.
 4. Mọi lần mua đều **thất bại**: đổi nguồn hoặc nhập kho rồi thử giao lại, hoặc giao tay.
 
-Worker dừng giữa lúc gọi NCC thì sau 15 phút lần mua đó tự chuyển thành ticket và có cảnh báo `[SUPPLIER]`.
+Worker dừng giữa lúc gọi NCC thì sau 15 phút lần mua đó tự chuyển thành ticket và có cảnh báo giao dịch NCC cần xác minh.
 
 ### Khách chuyển khoản nhưng đơn chưa nhận tiền
 

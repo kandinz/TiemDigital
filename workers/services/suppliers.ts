@@ -1,7 +1,13 @@
 import type { Env, SupplierCapabilityGroup, SupplierPurchaseStatus, WarrantyType } from '../types.ts';
 import { createDisplayCode, createId } from '../lib/ids.ts';
 import { decryptSecret, encryptSecret } from '../lib/crypto.ts';
-import { evaluatePriceUpdate } from '../lib/pricing.ts';
+import {
+  MAX_AUTO_PRICE_VND,
+  evaluatePriceUpdate,
+  formatVnd,
+  roundUpTo1000,
+  type PriceEvaluationResult,
+} from '../lib/pricing.ts';
 import { getSetting } from '../lib/settings.ts';
 import { calculateWarrantyExpiresAt } from '../lib/warranty.ts';
 import {
@@ -10,7 +16,11 @@ import {
   type SupplierQuoteResult,
 } from '../suppliers/registry.ts';
 import { recordAuditLog } from './audit.ts';
-import { sendAdminTelegramAlert } from './notifications.ts';
+import {
+  escapeTelegramHtml,
+  sendStructuredAdminAlert,
+  type TelegramInlineButton,
+} from './notifications.ts';
 
 export const AUTO_SUPPLIER_OOS_REASON = 'No supplier offer currently has available stock';
 
@@ -53,6 +63,7 @@ export interface ProductOfferRow {
 export interface PurchaseOrderItemContext {
   id: string;
   order_id: string;
+  order_code?: string;
   product_id: string;
   product_name: string;
   unit_price_vnd: number;
@@ -108,7 +119,7 @@ async function createFulfillmentTicket(
     priority: 'high' | 'urgent';
     nowMs: number;
   },
-): Promise<string> {
+): Promise<{ id: string; code: string }> {
   const ticketId = createId('tkt');
   const ticketCode = createDisplayCode('TKT');
   await db
@@ -140,7 +151,7 @@ async function createFulfillmentTicket(
     .bind(createId('msg'), ticketId, params.description, params.nowMs)
     .run();
 
-  return ticketId;
+  return { id: ticketId, code: ticketCode };
 }
 
 async function saveDeliveredUnits(
@@ -209,6 +220,8 @@ export async function purchaseFromOffers(
   let totalCostVnd = 0;
   let pendingCount = 0;
   let escalatedTicketId: string | null = null;
+  let escalatedTicketCode: string | null = null;
+  const orderLabel = params.orderItem.order_code || params.orderItem.order_id;
   const diagnostics: string[] = [];
 
   const offersRes = await db
@@ -346,10 +359,19 @@ export async function purchaseFromOffers(
     const maxAffordableQty =
       quote.costVnd > 0 ? Math.floor(balance.balanceVnd / quote.costVnd) : remaining;
     if (hasNumericBalance && balance.balanceVnd < offer.low_balance_threshold_vnd) {
-      await sendAdminTelegramAlert(
-        env,
-        `[SUPPLIER] Low balance alert for ${offer.supplier_code}: ${balance.balanceVnd} VND (threshold ${offer.low_balance_threshold_vnd})`,
-      );
+      await sendStructuredAdminAlert(env, {
+        icon: '⚠️',
+        title: 'SỐ DƯ NHÀ CUNG CẤP THẤP',
+        fields: [
+          { label: 'Nhà cung cấp', value: `${offer.supplier_name} (${offer.supplier_code})` },
+          { label: 'Số dư hiện tại', value: formatVnd(balance.balanceVnd) },
+          { label: 'Ngưỡng cảnh báo', value: formatVnd(offer.low_balance_threshold_vnd) },
+        ],
+        action: 'Nạp thêm số dư',
+        actionLabel: 'Quản trị → Nhà cung cấp',
+        actionPath: '/admin/suppliers',
+        buttons: [[{ text: '🔄 Kiểm tra lại số dư', callback_data: `sb:${offer.supplier_id}` }]],
+      });
     }
     if (!balance.ok || maxAffordableQty <= 0) {
       diagnostics.push(`${offer.supplier_code}: insufficient supplier balance (${balance.balanceVnd})`);
@@ -531,7 +553,7 @@ export async function purchaseFromOffers(
         .run();
       pendingCount += buyQty;
       remaining -= buyQty;
-      escalatedTicketId = await createFulfillmentTicket(db, {
+      const ticket = await createFulfillmentTicket(db, {
         userId: params.userId,
         orderId: params.orderItem.order_id,
         orderItemId: params.orderItem.id,
@@ -541,10 +563,23 @@ export async function purchaseFromOffers(
         description: `Lần mua purchase_key=${purchaseKey} gặp lỗi kết nối hoặc không rõ kết quả: ${result.error ?? 'timeout'}. Hệ thống đã khóa KHÔNG mua trùng và sẽ tự dò lại trạng thái.`,
         nowMs,
       });
-      await sendAdminTelegramAlert(
-        env,
-        `[SUPPLIER] Uncertain purchase ${purchaseKey} on ${offer.supplier_code}; blocked retry, ticket ${escalatedTicketId}`,
-      );
+      escalatedTicketId = ticket.id;
+      escalatedTicketCode = ticket.code;
+      await sendStructuredAdminAlert(env, {
+        icon: '🚨',
+        title: 'GIAO DỊCH NCC KHÔNG RÕ KẾT QUẢ',
+        fields: [
+          { label: 'Nhà cung cấp', value: `${offer.supplier_name} (${offer.supplier_code})` },
+          { label: 'Sản phẩm', value: params.orderItem.product_name },
+          { label: 'Mã đơn', value: orderLabel, code: true },
+          { label: 'Mã giao dịch', value: purchaseKey, code: true },
+          { label: 'Ticket', value: ticket.code, code: true },
+          { label: 'Xử lý tự động', value: 'Đã khóa mua trùng và sẽ tự dò lại trạng thái' },
+        ],
+        action: 'Theo dõi xử lý',
+        actionLabel: 'Quản trị → Ticket',
+        actionPath: '/admin/tickets',
+      });
       break;
     }
 
@@ -556,7 +591,7 @@ export async function purchaseFromOffers(
       )
       .bind(result.error ?? 'Uncertain error without lookup API', nowMs, purchaseId)
       .run();
-    escalatedTicketId = await createFulfillmentTicket(db, {
+    const ticket = await createFulfillmentTicket(db, {
       userId: params.userId,
       orderId: params.orderItem.order_id,
       orderItemId: params.orderItem.id,
@@ -565,6 +600,26 @@ export async function purchaseFromOffers(
       subject: `Sự cố NCC không có API tra cứu (${offer.supplier_code})`,
       description: `Lần mua purchase_key=${purchaseKey} bị gián đoạn kết nối và NCC không hỗ trợ tra cứu lại. Admin cần kiểm tra trực tiếp trên trang NCC.`,
       nowMs,
+    });
+    escalatedTicketId = ticket.id;
+    escalatedTicketCode = ticket.code;
+    await sendStructuredAdminAlert(env, {
+      icon: '🚨',
+      title: 'SỰ CỐ NCC · CẦN KIỂM TRA THỦ CÔNG',
+      fields: [
+        { label: 'Nhà cung cấp', value: `${offer.supplier_name} (${offer.supplier_code})` },
+        { label: 'Sản phẩm', value: params.orderItem.product_name },
+        { label: 'Mã đơn', value: orderLabel, code: true },
+        { label: 'Mã giao dịch', value: purchaseKey, code: true },
+        { label: 'Ticket', value: ticket.code, code: true },
+        { label: 'Lý do', value: 'Gián đoạn kết nối và NCC không có API tra cứu lại' },
+      ],
+      action: 'Kiểm tra trên trang NCC rồi xử lý',
+      actionLabel: 'Quản trị → Ticket',
+      actionPath: '/admin/tickets',
+      buttons: [
+        [{ text: '🔄 Đã check NCC · Giao lại', callback_data: `oc:${params.orderItem.order_id}` }],
+      ],
     });
     pendingCount += buyQty;
     remaining -= buyQty;
@@ -591,10 +646,24 @@ export async function purchaseFromOffers(
       },
       nowMs,
     });
-    await sendAdminTelegramAlert(
-      env,
-      `[SUPPLIER_FALLBACK] Sản phẩm "${params.orderItem.product_name}": nguồn chính #${primary.priority} (${primary.supplier_name}) đã hết hàng. Đơn ${params.orderItem.order_id} đã tự lấy từ nguồn dự phòng #${deliveredFromBackupOffer.priority} (${deliveredFromBackupOffer.supplierName}, tồn còn: ${backupStockLabel}, giá vốn: ${deliveredFromBackupOffer.costVnd.toLocaleString('vi-VN')}₫).`,
-    );
+    await sendStructuredAdminAlert(env, {
+      icon: '🔁',
+      title: 'CHUYỂN NGUỒN DỰ PHÒNG KHI GIAO ĐƠN',
+      fields: [
+        { label: 'Sản phẩm', value: params.orderItem.product_name },
+        { label: 'Mã đơn', value: orderLabel, code: true },
+        { label: 'Nguồn chính hết', value: `#${primary.priority} ${primary.supplier_name}` },
+        {
+          label: 'Nguồn dự phòng',
+          value: `#${deliveredFromBackupOffer.priority} ${deliveredFromBackupOffer.supplierName}`,
+        },
+        { label: 'Tồn dự phòng', value: backupStockLabel },
+        { label: 'Giá vốn dự phòng', value: formatVnd(deliveredFromBackupOffer.costVnd) },
+      ],
+      action: 'Kiểm tra giá vốn và biên lãi',
+      actionLabel: 'Quản trị → Sản phẩm',
+      actionPath: '/admin/products',
+    });
   }
 
   // Bước 6: Kiểm tra lại nếu toàn bộ nguồn NCC đang bật đã về tồn kho 0 sau giao dịch.
@@ -662,7 +731,7 @@ export async function purchaseFromOffers(
   }
 
   if (remaining > 0 && !escalatedTicketId && !coveredByOtherRun) {
-    escalatedTicketId = await createFulfillmentTicket(db, {
+    const ticket = await createFulfillmentTicket(db, {
       userId: params.userId,
       orderId: params.orderItem.order_id,
       orderItemId: params.orderItem.id,
@@ -671,16 +740,44 @@ export async function purchaseFromOffers(
       description: `Tất cả nguồn NCC đều không thể giao đủ ${params.quantityNeeded} sản phẩm (còn thiếu ${remaining}). Theo chính sách, hệ thống không tự hoàn ví. Chi tiết: ${diagnostics.join('; ') || 'chưa gắn NCC khả dụng'}.`,
       nowMs,
     });
-    const oosNote = markedOutOfStock ? ' Đã tự động chuyển sản phẩm sang Hết hàng trên web.' : '';
-    await sendAdminTelegramAlert(
-      env,
-      `[OUT_OF_STOCK] [FULFILLMENT] Tất cả NCC đều hết/lỗi cho sản phẩm "${params.orderItem.product_name}" (đơn ${params.orderItem.order_id}, thiếu ${remaining}) -> ticket ${escalatedTicketId}.${oosNote}`,
-    );
+    escalatedTicketId = ticket.id;
+    escalatedTicketCode = ticket.code;
+    await sendStructuredAdminAlert(env, {
+      icon: '🚨',
+      title: 'HẾT NGUỒN NCC KHI GIAO ĐƠN',
+      fields: [
+        { label: 'Sản phẩm', value: params.orderItem.product_name },
+        { label: 'Mã đơn', value: orderLabel, code: true },
+        { label: 'Còn thiếu', value: String(remaining) },
+        { label: 'Ticket', value: escalatedTicketCode ?? ticket.code, code: true },
+        {
+          label: 'Trạng thái web',
+          value: markedOutOfStock
+            ? 'Đã tự động chuyển sang Hết hàng'
+            : 'Chưa đổi trạng thái bán',
+        },
+      ],
+      action: 'Xử lý giao bù hoặc bổ sung nguồn',
+      actionLabel: 'Quản trị → Ticket',
+      actionPath: '/admin/tickets',
+      buttons: [[{ text: '🔄 Thử giao lại đơn', callback_data: `or:${params.orderItem.order_id}` }]],
+    });
   } else if (markedOutOfStock) {
-    await sendAdminTelegramAlert(
-      env,
-      `[OUT_OF_STOCK] Sản phẩm "${params.orderItem.product_name}" đã bán hết đơn vị cuối cùng từ nguồn NCC và tự động chuyển Hết hàng trên web (đơn ${params.orderItem.order_id}).`,
-    );
+    await sendStructuredAdminAlert(env, {
+      icon: '⚠️',
+      title: 'SẢN PHẨM TỰ CHUYỂN HẾT HÀNG',
+      fields: [
+        { label: 'Sản phẩm', value: params.orderItem.product_name },
+        { label: 'Mã đơn cuối', value: orderLabel, code: true },
+        { label: 'Nguyên nhân', value: 'Đã bán hết đơn vị cuối cùng từ nguồn NCC' },
+      ],
+      action: 'Thêm nguồn NCC hoặc chờ nhập hàng',
+      actionLabel: 'Quản trị → Sản phẩm',
+      actionPath: '/admin/products',
+      buttons: [
+        [{ text: '🔄 Đồng bộ lại NCC', callback_data: `ps:${params.orderItem.product_id}` }],
+      ],
+    });
   }
 
   return {
@@ -696,6 +793,7 @@ interface PendingPurchaseRow {
   id: string;
   status: SupplierPurchaseStatus;
   order_id: string;
+  order_code: string;
   order_item_id: string;
   supplier_id: string;
   purchase_key: string;
@@ -708,6 +806,7 @@ interface PendingPurchaseRow {
   base_url: string;
   api_key_encrypted: string | null;
   supplier_code: string;
+  supplier_name: string;
   product_id: string;
   product_name: string;
   unit_price_vnd: number;
@@ -729,7 +828,7 @@ async function escalatePurchase(
   )
     .bind(nowMs, row.id)
     .run();
-  const ticketId = await createFulfillmentTicket(env.DB, {
+  const ticket = await createFulfillmentTicket(env.DB, {
     userId: row.user_id,
     orderId: row.order_id,
     orderItemId: row.order_item_id,
@@ -738,7 +837,22 @@ async function escalatePurchase(
     ...reason,
     nowMs,
   });
-  await sendAdminTelegramAlert(env, `[SUPPLIER] ${reason.subject}: ${row.purchase_key} -> ticket ${ticketId}`);
+  await sendStructuredAdminAlert(env, {
+    icon: '🚨',
+    title: 'GIAO DỊCH NCC CẦN XÁC MINH',
+    fields: [
+      { label: 'Sự cố', value: reason.subject },
+      { label: 'Nhà cung cấp', value: `${row.supplier_name} (${row.supplier_code})` },
+      { label: 'Sản phẩm', value: row.product_name },
+      { label: 'Mã đơn', value: row.order_code || row.order_id, code: true },
+      { label: 'Mã giao dịch', value: row.purchase_key, code: true },
+      { label: 'Ticket', value: ticket.code, code: true },
+    ],
+    action: 'Kiểm tra trên trang NCC trước khi thử giao lại',
+    actionLabel: 'Quản trị → Lần mua NCC',
+    actionPath: '/admin/supplier-purchases',
+    buttons: [[{ text: '🔄 Đã check NCC · Giao lại', callback_data: `oc:${row.order_id}` }]],
+  });
 }
 
 /** Hỏi lại một lần mua; trả về 'waiting' khi NCC chưa có kết quả. */
@@ -879,9 +993,10 @@ export async function pollPendingSupplierPurchases(
   const db = env.DB;
   const rows = await db
     .prepare(
-      `SELECT p.*, s.adapter_key, s.base_url, s.api_key_encrypted, s.code AS supplier_code,
+      `SELECT p.*, s.adapter_key, s.base_url, s.api_key_encrypted,
+              s.code AS supplier_code, s.name AS supplier_name,
               oi.product_id, oi.product_name, oi.unit_price_vnd, oi.warranty_type,
-              oi.warranty_duration, oi.customer_input_value, o.user_id
+              oi.warranty_duration, oi.customer_input_value, o.user_id, o.order_code
        FROM supplier_purchases p
        JOIN suppliers s ON s.id = p.supplier_id
        JOIN order_items oi ON oi.id = p.order_item_id
@@ -969,6 +1084,93 @@ function formatOfferStockLabel(stockCount: number | null, available: boolean): s
 }
 
 /** Đồng bộ toàn bộ nguồn NCC của một sản phẩm dùng bộ nhớ đệm catalog theo từng NCC trong một lượt chạy. */
+async function notifyPricingAutoPaused(
+  env: Env,
+  product: SyncProductTarget,
+  supplierName: string,
+  newCostVnd: number,
+  effectiveMargin: number,
+  evaluation: PriceEvaluationResult,
+): Promise<void> {
+  const suggestedPriceVnd = roundUpTo1000(newCostVnd * (1 + Math.max(0, effectiveMargin) / 100));
+  const isLossRisk = evaluation.nextSaleStatus === 'paused_loss_risk';
+
+  let costValueHtml: string;
+  if (product.cost_vnd > 0) {
+    const diff = newCostVnd - product.cost_vnd;
+    const pct = Math.round((Math.abs(diff) / product.cost_vnd) * 100);
+    const direction = diff >= 0 ? 'tăng' : 'giảm';
+    costValueHtml = `${escapeTelegramHtml(formatVnd(product.cost_vnd))} → <b>${escapeTelegramHtml(formatVnd(newCostVnd))}</b> (${direction} ${pct}%)`;
+  } else {
+    costValueHtml = escapeTelegramHtml(formatVnd(newCostVnd));
+  }
+
+  const priceModeLabel =
+    product.pricing_mode === 'fixed' ? 'giá cố định' : `tự tính lãi ${effectiveMargin}%`;
+  const canSuggestPrice =
+    suggestedPriceVnd > 0 &&
+    suggestedPriceVnd <= MAX_AUTO_PRICE_VND &&
+    suggestedPriceVnd >= newCostVnd;
+
+  const buttons: TelegramInlineButton[][] = [];
+  if (product.pricing_mode === 'auto_margin') {
+    if (canSuggestPrice) {
+      buttons.push([
+        {
+          text: `✅ Duyệt & bán ${formatVnd(suggestedPriceVnd)}`,
+          callback_data: `pa:${product.id}:${suggestedPriceVnd}`,
+        },
+      ]);
+    }
+  } else if (product.price_vnd >= newCostVnd) {
+    buttons.push([
+      {
+        text: `✅ Duyệt vốn · giữ ${formatVnd(product.price_vnd)}`,
+        callback_data: `pk:${product.id}`,
+      },
+    ]);
+  } else if (canSuggestPrice) {
+    buttons.push([
+      {
+        text: `✅ Tăng giá lên ${formatVnd(suggestedPriceVnd)}`,
+        callback_data: `pa:${product.id}:${suggestedPriceVnd}`,
+      },
+    ]);
+  }
+  buttons.push([{ text: '⏸️ Chuyển hết hàng', callback_data: `po:${product.id}` }]);
+
+  const showSuggestedPrice =
+    canSuggestPrice && (product.pricing_mode === 'auto_margin' || newCostVnd > product.price_vnd);
+
+  await sendStructuredAdminAlert(env, {
+    icon: '⚠️',
+    title: isLossRisk
+      ? 'TẠM NGỪNG BÁN · NGUY CƠ BÁN LỖ'
+      : 'TẠM NGỪNG BÁN · GIÁ VỐN BIẾN ĐỘNG',
+    fields: [
+      { label: 'Sản phẩm', value: product.name },
+      { label: 'Nhà cung cấp', value: supplierName },
+      { label: 'Giá vốn', value: costValueHtml, rawHtml: true },
+      { label: 'Giá bán hiện tại', value: `${formatVnd(product.price_vnd)} (${priceModeLabel})` },
+      ...(showSuggestedPrice
+        ? [
+            {
+              label: 'Giá bán đề xuất',
+              value: `<b>${escapeTelegramHtml(formatVnd(suggestedPriceVnd))}</b>`,
+              rawHtml: true,
+            },
+          ]
+        : []),
+      { label: 'Lý do', value: evaluation.pauseReason ?? 'Cần admin kiểm tra lại giá' },
+      { label: 'Mã SP', value: product.id, code: true },
+    ],
+    action: 'Duyệt trực tiếp bằng nút bên dưới hoặc xem',
+    actionLabel: 'Quản trị → Sản phẩm',
+    actionPath: '/admin/products',
+    buttons,
+  });
+}
+
 async function syncProductOffersInternal(
   env: Env,
   product: SyncProductTarget,
@@ -1034,10 +1236,18 @@ async function syncProductOffersInternal(
         metadata: { productName: product.name, reason: AUTO_SUPPLIER_OOS_REASON },
         nowMs,
       });
-      await sendAdminTelegramAlert(
-        env,
-        `[OUT_OF_STOCK] Sản phẩm "${product.name}" đã tự động chuyển Hết hàng trên web vì không còn nguồn NCC hoạt động nào.`,
-      );
+      await sendStructuredAdminAlert(env, {
+        icon: '⚠️',
+        title: 'SẢN PHẨM TỰ CHUYỂN HẾT HÀNG',
+        fields: [
+          { label: 'Sản phẩm', value: product.name },
+          { label: 'Nguyên nhân', value: 'Không còn nguồn NCC nào đang bật' },
+        ],
+        action: 'Kiểm tra nguồn NCC',
+        actionLabel: 'Quản trị → Sản phẩm',
+        actionPath: '/admin/products',
+        buttons: [[{ text: '🔄 Đồng bộ lại NCC', callback_data: `ps:${product.id}` }]],
+      });
       return {
         updated: false,
         paused: true,
@@ -1223,10 +1433,19 @@ async function syncProductOffersInternal(
         metadata: { productName: product.name, reason: AUTO_SUPPLIER_OOS_REASON, offerSummary },
         nowMs,
       });
-      await sendAdminTelegramAlert(
-        env,
-        `[OUT_OF_STOCK] Sản phẩm "${product.name}" đã tự động chuyển Hết hàng trên web vì tất cả nguồn NCC đều hết hàng (${offerSummary}).`,
-      );
+      await sendStructuredAdminAlert(env, {
+        icon: '⚠️',
+        title: 'SẢN PHẨM TỰ CHUYỂN HẾT HÀNG',
+        fields: [
+          { label: 'Sản phẩm', value: product.name },
+          { label: 'Nguyên nhân', value: 'Tất cả nguồn NCC đều hết hàng' },
+          { label: 'Chi tiết nguồn', value: offerSummary },
+        ],
+        action: 'Kiểm tra nguồn NCC',
+        actionLabel: 'Quản trị → Sản phẩm',
+        actionPath: '/admin/products',
+        buttons: [[{ text: '🔄 Đồng bộ lại NCC', callback_data: `ps:${product.id}` }]],
+      });
       return {
         updated: false,
         paused: true,
@@ -1274,10 +1493,27 @@ async function syncProductOffersInternal(
       },
       nowMs,
     });
-    await sendAdminTelegramAlert(
-      env,
-      `[SUPPLIER_FALLBACK] Sản phẩm "${product.name}": nguồn chính #${primaryResult.offer.priority} (${primaryResult.offer.supplier_name}) đã hết hàng. Hệ thống tự chuyển sang nguồn dự phòng #${selectedAvailable.offer.priority} (${selectedAvailable.offer.supplier_name}, tồn: ${stockLabel}, giá vốn: ${selectedAvailable.costVnd.toLocaleString('vi-VN')}₫). Web vẫn đang mở bán.`,
-    );
+    await sendStructuredAdminAlert(env, {
+      icon: '🔁',
+      title: 'ĐANG DÙNG NGUỒN NCC DỰ PHÒNG',
+      fields: [
+        { label: 'Sản phẩm', value: product.name },
+        {
+          label: 'Nguồn chính hết',
+          value: `#${primaryResult.offer.priority} ${primaryResult.offer.supplier_name}`,
+        },
+        {
+          label: 'Nguồn dự phòng',
+          value: `#${selectedAvailable.offer.priority} ${selectedAvailable.offer.supplier_name}`,
+        },
+        { label: 'Tồn dự phòng', value: stockLabel },
+        { label: 'Giá vốn mới', value: formatVnd(selectedAvailable.costVnd) },
+        { label: 'Trạng thái web', value: 'Vẫn đang mở bán bình thường' },
+      ],
+      action: 'Xem lại biên lãi',
+      actionLabel: 'Quản trị → Sản phẩm',
+      actionPath: '/admin/products',
+    });
   }
 
   // Không tự động mở bán lại sản phẩm đã bị admin tắt hết hàng thủ công.
@@ -1347,10 +1583,20 @@ async function syncProductOffersInternal(
         },
         nowMs,
       });
-      await sendAdminTelegramAlert(
-        env,
-        `[RESTOCKED] Sản phẩm "${product.name}" đã có hàng lại từ NCC ${selectedAvailable.offer.supplier_name} (tồn: ${stockLabel}) và tự động mở bán lại trên web.`,
-      );
+      await sendStructuredAdminAlert(env, {
+        icon: '✅',
+        title: 'CÓ HÀNG TRỞ LẠI · ĐÃ MỞ BÁN',
+        fields: [
+          { label: 'Sản phẩm', value: product.name },
+          { label: 'Nhà cung cấp', value: selectedAvailable.offer.supplier_name },
+          { label: 'Tồn kho', value: stockLabel },
+          { label: 'Giá vốn', value: formatVnd(evaluation.nextCostVnd) },
+          { label: 'Giá bán', value: formatVnd(evaluation.nextPriceVnd) },
+        ],
+        action: 'Xem chi tiết',
+        actionLabel: 'Quản trị → Sản phẩm',
+        actionPath: '/admin/products',
+      });
       return {
         updated: true,
         paused: false,
@@ -1376,9 +1622,13 @@ async function syncProductOffersInternal(
       },
       nowMs,
     });
-    await sendAdminTelegramAlert(
+    await notifyPricingAutoPaused(
       env,
-      `[PRICING] Product ${product.name} (${product.id}) auto-paused: ${evaluation.pauseReason}`,
+      product,
+      selectedAvailable.offer.supplier_name,
+      selectedAvailable.costVnd,
+      effectiveMargin,
+      evaluation,
     );
     return {
       updated: true,
@@ -1429,9 +1679,13 @@ async function syncProductOffersInternal(
         },
         nowMs,
       });
-      await sendAdminTelegramAlert(
+      await notifyPricingAutoPaused(
         env,
-        `[PRICING] Product ${product.name} (${product.id}) auto-paused: ${evaluation.pauseReason}`,
+        product,
+        selectedAvailable.offer.supplier_name,
+        selectedAvailable.costVnd,
+        effectiveMargin,
+        evaluation,
       );
     }
   }

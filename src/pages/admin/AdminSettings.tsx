@@ -335,7 +335,7 @@ export function AdminSettings() {
             <div className="flex items-start gap-2 border-t border-zinc-200/80 pt-3 text-[11px] text-zinc-500 dark:border-zinc-800/80 dark:text-zinc-400">
               <BellRing className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
               <span>
-                Tự động cảnh báo khi: có ticket/bảo hành mới, hết kho hoặc sắp hết kho, có đơn giao tay, lỗi giao hàng/NCC, biến động giá bất thường, lệch đối soát ví hằng ngày và lỗi máy chủ (500).
+                Tự động cảnh báo bằng tiếng Việt khi: có ticket/bảo hành mới, hết kho hoặc sắp hết kho, có đơn giao tay, lỗi giao hàng/NCC, biến động giá bất thường, lệch đối soát ví hằng ngày và lỗi máy chủ (500). Có thể duyệt giá, chuyển hết hàng, thử giao lại đơn và đối soát ví trực tiếp qua nút bấm trong Telegram.
               </span>
             </div>
           </section>

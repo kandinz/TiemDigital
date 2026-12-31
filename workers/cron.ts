@@ -1,5 +1,5 @@
 import type { Env } from './types.ts';
-import { sendAdminTelegramAlert } from './services/notifications.ts';
+import { sendStructuredAdminAlert } from './services/notifications.ts';
 import { fulfillPaidOrders } from './services/orders.ts';
 import { expireOverduePaymentIntents } from './services/payments.ts';
 import {
@@ -17,10 +17,18 @@ async function runDailyJobs(env: Env, nowMs: number): Promise<void> {
   await deleteExpiredSessions(env.DB, nowMs);
   const report = await reconcileWallets(env.DB);
   if (!report.ok) {
-    await sendAdminTelegramAlert(
-      env,
-      `[CRITICAL] Daily wallet reconciliation failed: mismatches=${report.mismatches.length}, negatives=${report.negativeWallets}`,
-    );
+    await sendStructuredAdminAlert(env, {
+      icon: '🚨',
+      title: 'CẢNH BÁO KHẨN · LỆCH SỔ CÁI VÍ',
+      fields: [
+        { label: 'Tài khoản lệch', value: String(report.mismatches.length) },
+        { label: 'Ví số dư âm', value: String(report.negativeWallets) },
+      ],
+      action: 'Dừng cộng/trừ ví thủ công và kiểm tra ngay',
+      actionLabel: 'Quản trị → Đối soát ví',
+      actionPath: '/admin/finance',
+      buttons: [[{ text: '🔄 Chạy đối soát lại', callback_data: 'fr' }]],
+    });
   }
 }
 

@@ -79,6 +79,7 @@ export interface Env {
   HUB_SECRET?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_ADMIN_CHAT_ID?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
 }
 
 export interface SessionUser {

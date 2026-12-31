@@ -239,7 +239,7 @@ describe('Bank transfers through the shared hub', () => {
     await pay(bought.paymentIntent);
     await ctx.env.DB.prepare('ALTER TABLE stock_items RENAME TO stock_items_gone').run();
     await runCron();
-    expect(ctx.alerts.filter((a) => a.includes('đã nhận tiền nhưng giao hàng lỗi'))).toHaveLength(1);
+    expect(ctx.alerts.filter((a) => a.includes('Đã nhận tiền nhưng giao hàng lỗi'))).toHaveLength(1);
     await runCron();
     expect(ctx.alerts).toHaveLength(1);
   });

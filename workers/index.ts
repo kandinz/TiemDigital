@@ -21,8 +21,9 @@ import { adminFinanceRoutes } from './routes/admin/finance.ts';
 import { adminUserRoutes } from './routes/admin/users.ts';
 import { adminSettingsRoutes } from './routes/admin/settings.ts';
 import { hubRoutes } from './routes/hub.ts';
+import { telegramRoutes } from './routes/telegram.ts';
 import { fulfillOrder } from './services/orders.ts';
-import { sendAdminTelegramAlert } from './services/notifications.ts';
+import { sendStructuredAdminAlert } from './services/notifications.ts';
 import { registerBuiltinAdapters } from './suppliers/adapters/builtin.ts';
 
 registerBuiltinAdapters();
@@ -37,10 +38,15 @@ app.onError((err, c) => {
     error: errorMessage,
   });
   if (c.env.ENVIRONMENT !== 'test') {
-    const alertTask = sendAdminTelegramAlert(
-      c.env,
-      `[ERROR 500] ${c.req.method} ${c.req.path}: ${errorMessage.slice(0, 300)}`,
-    );
+    const alertTask = sendStructuredAdminAlert(c.env, {
+      icon: '🚨',
+      title: 'LỖI HỆ THỐNG · HTTP 500',
+      fields: [
+        { label: 'Yêu cầu', value: `${c.req.method} ${c.req.path}`, code: true },
+        { label: 'Chi tiết lỗi', value: errorMessage.slice(0, 300) },
+      ],
+      action: 'Kiểm tra log Worker bằng wrangler tail',
+    });
     try {
       c.executionCtx.waitUntil(alertTask);
     } catch {
@@ -58,6 +64,7 @@ app.get('/api/health', (c) => {
 
 app.route('/api', authRoutes);
 app.route('/api/hub', hubRoutes);
+app.route('/api/telegram', telegramRoutes);
 app.route('/api/catalog', catalogRoutes);
 app.route('/api/wallet', walletRoutes);
 app.route('/api/orders', orderRoutes);

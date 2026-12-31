@@ -21,6 +21,19 @@ export interface PriceEvaluationResult {
 }
 
 /**
+ * Định dạng số tiền VNĐ nhất quán theo chuẩn dấu chấm phân cách hàng nghìn (ví dụ: 3.119₫).
+ */
+export function formatVnd(amount: number): string {
+  if (!Number.isFinite(amount)) {
+    return '0₫';
+  }
+  const rounded = Math.round(amount);
+  const sign = rounded < 0 ? '-' : '';
+  const digits = String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${sign}${digits}₫`;
+}
+
+/**
  * Làm tròn lên bội số 1.000đ cho giá bán tự động.
  */
 export function roundUpTo1000(amountVnd: number): number {
@@ -42,12 +55,14 @@ export function evaluatePriceUpdate(input: PriceEvaluationInput): PriceEvaluatio
   if (currentCostVnd > 0) {
     const changeRatio = Math.abs(newCostVnd - currentCostVnd) / currentCostVnd;
     if (changeRatio > PRICE_ANOMALY_THRESHOLD_RATIO) {
+      const pct = Math.round(changeRatio * 100);
+      const direction = newCostVnd >= currentCostVnd ? 'tăng' : 'giảm';
       return {
         nextPriceVnd: currentPriceVnd,
         nextCostVnd: currentCostVnd,
         pendingCostVnd: newCostVnd,
         nextSaleStatus: 'paused_price_anomaly',
-        pauseReason: `Supplier cost changed by ${Math.round(changeRatio * 100)}% (from ${currentCostVnd} to ${newCostVnd} VND), awaiting admin confirmation`,
+        pauseReason: `Giá vốn NCC ${direction} ${pct}% (${formatVnd(currentCostVnd)} → ${formatVnd(newCostVnd)}), chờ admin xác nhận`,
         changed: true,
       };
     }
@@ -60,7 +75,7 @@ export function evaluatePriceUpdate(input: PriceEvaluationInput): PriceEvaluatio
         nextCostVnd: newCostVnd,
         pendingCostVnd: null,
         nextSaleStatus: 'paused_loss_risk',
-        pauseReason: `Supplier cost (${newCostVnd} VND) exceeded fixed selling price (${currentPriceVnd} VND)`,
+        pauseReason: `Giá vốn NCC (${formatVnd(newCostVnd)}) vượt giá bán cố định (${formatVnd(currentPriceVnd)})`,
         changed: true,
       };
     }
@@ -82,7 +97,7 @@ export function evaluatePriceUpdate(input: PriceEvaluationInput): PriceEvaluatio
       nextCostVnd: currentCostVnd,
       pendingCostVnd: newCostVnd,
       nextSaleStatus: 'paused_price_anomaly',
-      pauseReason: `Computed auto price (${roundedPrice} VND) exceeded safety cap (${MAX_AUTO_PRICE_VND} VND)`,
+      pauseReason: `Giá bán tự tính (${formatVnd(roundedPrice)}) vượt ngưỡng an toàn (${formatVnd(MAX_AUTO_PRICE_VND)})`,
       changed: true,
     };
   }

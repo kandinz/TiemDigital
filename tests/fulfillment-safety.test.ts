@@ -190,7 +190,7 @@ describe('Retrying delivery never buys the same unit twice', () => {
     const report = await pollPendingSupplierPurchases(ctx.env, 16 * MINUTE);
     expect(report.escalated).toBe(1);
     expect(await count(ctx, 'tickets')).toBe(1);
-    expect(ctx.alerts.some((alert) => alert.startsWith('[SUPPLIER]'))).toBe(true);
+    expect(ctx.alerts.some((alert) => alert.includes('GIAO DỊCH NCC CẦN XÁC MINH'))).toBe(true);
 
     const hub = new FakeHub();
     hub.addUser('adm', { role: 'admin' });

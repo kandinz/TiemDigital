@@ -29,7 +29,7 @@ Mọi endpoint nằm dưới `/api`, nhận và trả JSON, trừ chỗ tải fi
 | `GET /catalog/products?category=&q=` | Sản phẩm chưa ẩn, kèm biến thể và `inStock`; không trả số tồn kho hay giá vốn |
 | `GET /catalog/products/:slug` | Chi tiết một sản phẩm |
 | `GET /catalog/support` | Link Zalo, Telegram, Messenger hỗ trợ |
-| `GET /catalog/media/:fileName` | Logo danh mục và sản phẩm, cache một năm |
+| `GET /catalog/media/:fileName` | Logo danh mục và sản phẩm (PNG, JPEG, WebP, GIF, SVG), cache một năm; SVG trả kèm CSP `sandbox` |
 
 ## Đăng nhập và tài khoản
 
@@ -122,6 +122,14 @@ Nội dung `POST /orders`:
 
 `type` là `paid` (hub tự khớp) hoặc `assigned` (admin gán tay). `ref` có thể là `null`. Mỗi `transactionId` chỉ tính một lần; hub gửi lại cho tới khi nhận mã 2xx.
 
+## Telegram webhook
+
+`POST /telegram/webhook` nhận sự kiện bấm nút duyệt nhanh (`callback_query`) từ Telegram, không dùng cookie.
+
+- Xác thực bắt buộc header `X-Telegram-Bot-Api-Secret-Token` khớp `TELEGRAM_WEBHOOK_SECRET` (hoặc HMAC-SHA256 suy dẫn từ `DELIVERY_KEY` và bot token). Sai hoặc thiếu trả mã `401`.
+- Chỉ chấp nhận thao tác từ đúng Chat ID quản trị đã cấu hình; kênh chat khác nhận popup từ chối và webhook vẫn trả `200` để Telegram không gửi lặp.
+- Hỗ trợ duyệt giá/mở bán lại (`pa`, `pk`), chuyển hết hàng thủ công (`po`), thử giao lại đơn (`or`, kèm xác nhận 2 bước `oc` → `ox` / `cx` cho đơn có giao dịch NCC `escalated_ticket`), đồng bộ NCC sản phẩm (`ps`), kiểm tra lại số dư NCC (`sb`), chạy lại đối soát ví (`fr`) và nút kiểm tra kết nối (`test:ok`).
+
 ## Quản trị
 
 Mọi endpoint dưới `/admin` yêu cầu quyền `admin`.
@@ -146,7 +154,7 @@ Mọi endpoint dưới `/admin` yêu cầu quyền `admin`.
 | `GET`, `POST /admin/categories` | Danh sách, tạo danh mục |
 | `PUT /admin/categories/reorder` | Đổi thứ tự hiển thị với `orderedIds` |
 | `PUT`, `DELETE /admin/categories/:id` | Sửa, xóa; danh mục còn sản phẩm thì không xóa được |
-| `POST /admin/media/upload` | Tải logo PNG, JPEG, WebP hoặc GIF, tối đa 2 MB, trường `file` |
+| `POST /admin/media/upload` | Tải logo PNG, JPEG, WebP, GIF hoặc SVG (chặn script và tài nguyên ngoài), tối đa 2 MB, trường `file` |
 | `GET`, `POST /admin/products` | Danh sách, tạo sản phẩm kèm `variants` (tối đa 30) và `offers` (tối đa 20) |
 | `PUT /admin/products/:id` | Sửa sản phẩm; gửi `variants` hoặc `offers` thì thay toàn bộ danh sách đó |
 | `PATCH /admin/products/:id/status` | Đổi nhanh sang `active`, `out_of_stock` hoặc `archived` (ẩn) |
