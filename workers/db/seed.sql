@@ -74,7 +74,7 @@ INSERT OR IGNORE INTO suppliers (
 ) VALUES
   ('sup_storebat', 'storebat', 'storebat', 'storebat', 'key_and_lookup', 'https://storebat.sarl', NULL, '@storeBatmanBot', 'indigo', 1, 0, 200000, 0, 1, 1766700000000, 1766700000000),
   ('sup_prodseller', 'prodseller', 'ProdSeller', 'prodseller', 'key_no_lookup', 'https://prodseller.com/v1', NULL, '@ProdSellerBot', 'blue', 2, 0, 200000, 0, 1, 1766700000000, 1766700000000),
-  ('sup_aitools', 'aitools', 'AI TOOLS 🔥', 'aitools', 'key_and_lookup', 'https://canboso.com', NULL, '@aitoolify_bot', 'teal', 3, 0, 200000, 0, 1, 1766700000000, 1766700000000),
+  ('sup_aitools', 'aitools', 'AI TOOLS 🔥', 'aitoolify', 'key_and_lookup', 'https://bot.aitoolifystudio.io', NULL, '@aitoolify_bot', 'teal', 3, 0, 200000, 0, 1, 1766700000000, 1766700000000),
   ('sup_tdsreseller', 'tdsreseller', 'Tds Reseller Store', 'tdsreseller', 'key_no_lookup', 'https://tdsreseller.n.onjrnm.vip', NULL, '@Tdsresellerstorebot', 'amber', 4, 0, 200000, 0, 1, 1766700000000, 1766700000000),
   ('sup_shotix1shop', 'shotix1shop', 'shotix1shop', 'aitools', 'key_and_lookup', 'https://canboso.com', NULL, '@shotix1shopbot', 'purple', 5, 0, 200000, 0, 1, 1766700000000, 1766700000000),
   ('sup_daiphuc', 'daiphuc', 'Shop Acc Premium Auto', 'daiphuc', 'key_no_lookup', 'https://docs-tele.ryan-zola.dev', NULL, '@shop_acc_premium_bot', 'purple', 6, 0, 200000, 0, 1, 1766700000000, 1766700000000),

@@ -2,11 +2,20 @@ export const DEFAULT_USD_VND_RATE = 25_500;
 export const DEFAULT_IDR_VND_RATE = 1.65;
 
 /**
- * Ghép baseUrl nhà cung cấp và đường dẫn endpoint an toàn.
+ * Ghép baseUrl nhà cung cấp và đường dẫn endpoint an toàn, tránh lặp tiền tố đường dẫn nếu baseUrl đã bao gồm nó.
  */
 export function joinSupplierUrl(baseUrl: string, path: string): string {
   const cleanBase = baseUrl.trim().replace(/\/+$/, '');
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  try {
+    const parsedBase = new URL(cleanBase);
+    const basePath = parsedBase.pathname.replace(/\/+$/, '');
+    if (basePath && basePath !== '/' && cleanPath.startsWith(`${basePath}/`)) {
+      return `${parsedBase.origin}${cleanPath}`;
+    }
+  } catch {
+    // Fallback to direct join when baseUrl is not an absolute URL.
+  }
   return `${cleanBase}${cleanPath}`;
 }
 

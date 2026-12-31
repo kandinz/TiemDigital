@@ -96,7 +96,7 @@ Giao lại một đơn chỉ mua phần chưa giao và không đang chờ NCC. �
 
 ### Adapter
 
-21 adapter được khai báo trong `workers/suppliers/adapters/builtin.ts` và dựng bằng `factory.ts`. `registry.ts` giữ giao diện chung. Nhiều NCC có thể dùng chung một adapter; dữ liệu mẫu có 23 NCC.
+22 adapter được khai báo trong `workers/suppliers/adapters/builtin.ts` và dựng bằng `factory.ts`. `registry.ts` giữ giao diện chung. Nhiều NCC có thể dùng chung một adapter; dữ liệu mẫu có 23 NCC.
 
 | Nhóm | Gửi được mã chống trùng | Tra lại được đơn |
 | --- | --- | --- |
@@ -197,7 +197,7 @@ D1 giả lập trả kết quả ngay, không có độ trễ mạng. Test cho c
 | --- | --- |
 | 1. Nền tảng v2, API, giao diện, test | Xong |
 | 2. Đăng nhập và nhận tiền qua hub | Xong |
-| 3. 21 adapter NCC, nhiều nguồn cho một sản phẩm | Code xong; còn phải mua thử thật từng NCC |
+| 3. 22 adapter NCC, nhiều nguồn cho một sản phẩm | Code xong; còn phải mua thử thật từng NCC |
 
 Chưa có:
 

@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 const SUPPLIER_ADAPTER_MAP = {
   storebat: { adapterKey: 'storebat', capabilityGroup: 'key_and_lookup' },
   prodseller: { adapterKey: 'prodseller', capabilityGroup: 'key_no_lookup' },
-  aitools: { adapterKey: 'aitools', capabilityGroup: 'key_and_lookup' },
+  aitools: { adapterKey: 'aitoolify', capabilityGroup: 'key_and_lookup' },
   shotix1shop: { adapterKey: 'aitools', capabilityGroup: 'key_and_lookup' },
   shopmickey: { adapterKey: 'aitools', capabilityGroup: 'key_and_lookup' },
   tdsreseller: { adapterKey: 'tdsreseller', capabilityGroup: 'key_no_lookup' },

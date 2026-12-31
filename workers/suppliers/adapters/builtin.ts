@@ -2,7 +2,7 @@ import { registerSupplierAdapter } from '../registry.ts';
 import { createRestSupplierAdapter, type RestSupplierSpec } from './factory.ts';
 
 /**
- * Danh sách 21 adapter NCC chuẩn hóa với mã purchaseKey tất định và phân nhóm khả năng chống mua trùng.
+ * Danh sách 22 adapter NCC chuẩn hóa với mã purchaseKey tất định và phân nhóm khả năng chống mua trùng.
  */
 export const BUILTIN_SUPPLIER_SPECS: RestSupplierSpec[] = [
   // Nhóm 1: Có gửi purchaseKey + tra cứu được đơn hàng (key_and_lookup)
@@ -60,6 +60,23 @@ export const BUILTIN_SUPPLIER_SPECS: RestSupplierSpec[] = [
     ordersListPath: '/api/v2/telegram-buyer/orders',
     orderDetailPath: (orderId) => `/api/v2/telegram-buyer/orders?orderCode=${encodeURIComponent(orderId)}`,
     purchaseKeyPlacement: { kind: 'header', name: 'Idempotency-Key' },
+  },
+  {
+    adapterKey: 'aitoolify',
+    capabilityGroup: 'key_and_lookup',
+    defaultCurrency: 'USDT',
+    authPlacement: 'bearer',
+    authKeyName: 'Authorization',
+    productsPath: '/api/reseller/v1/products',
+    balancePath: '/api/reseller/v1/balance',
+    orderPath: '/api/reseller/v1/order',
+    ordersListPath: '/api/reseller/v1/orders?limit=100',
+    orderDetailPath: (orderId) => `/api/reseller/v1/order/${encodeURIComponent(orderId)}`,
+    purchaseKeyPlacement: { kind: 'body', name: 'idempotency_key' },
+    productIdField: 'product_id',
+    numericProductId: true,
+    quantityField: 'quantity',
+    emailField: 'customer_email',
   },
   {
     adapterKey: 'bite',
@@ -299,7 +316,7 @@ export const BUILTIN_SUPPLIER_SPECS: RestSupplierSpec[] = [
 ];
 
 /**
- * Nạp toàn bộ 21 adapter nhà cung cấp chuẩn hóa vào registry.
+ * Nạp toàn bộ 22 adapter nhà cung cấp chuẩn hóa vào registry.
  */
 export function registerBuiltinAdapters(): void {
   for (const spec of BUILTIN_SUPPLIER_SPECS) {

@@ -37,8 +37,9 @@ export interface RestSupplierSpec {
   ordersListPath?: string;
   purchaseKeyPlacement: PurchaseKeyPlacement;
   productIdField?: string;
+  numericProductId?: boolean;
   quantityField?: string;
-  emailField?: 'email' | 'inputs_emails' | 'none';
+  emailField?: 'email' | 'customer_email' | 'inputs_emails' | 'none';
   extraHeaders?: (apiKey: string) => Record<string, string>;
   extraOrderFields?: Record<string, unknown>;
 }
@@ -103,11 +104,14 @@ function extractUnitPriceAndCurrency(
   const priceObj = item.price && typeof item.price === 'object' ? (item.price as Record<string, unknown>) : null;
   const rawPrice = parseNumeric(
     priceObj?.amount ??
+      item.your_cost ??
       item.price_vnd ??
+      item.price_usdt ??
       item.price_usd ??
       item.unit_price ??
       item.pricing ??
       item.walletPricing ??
+      item.cost ??
       item.list_price ??
       item.base_price ??
       item.price ??
@@ -118,7 +122,13 @@ function extractUnitPriceAndCurrency(
       item.walletCurrency ??
       item.currency ??
       rootCurrency ??
-      (item.price_vnd !== undefined ? 'VND' : item.price_usd !== undefined ? 'USD' : defaultCurrency),
+      (item.price_vnd !== undefined
+        ? 'VND'
+        : item.price_usdt !== undefined
+          ? 'USDT'
+          : item.price_usd !== undefined
+            ? 'USD'
+            : defaultCurrency),
   )
     .trim()
     .toUpperCase();
@@ -163,6 +173,10 @@ function extractStockAndAvailability(item: Record<string, unknown>): {
     item.is_available === false ||
     statusLower === 'out_of_stock';
 
+  if (!explicitlyOutOfStock && (item.is_unlimited === true || item.isUnlimited === true)) {
+    return { stockCount: null, available: true };
+  }
+
   const candidates = [
     availability?.count,
     availability?.stock,
@@ -171,6 +185,8 @@ function extractStockAndAvailability(item: Record<string, unknown>): {
     stats?.stock,
     item.stock_count,
     item.stockCount,
+    item.stock_quantity,
+    item.stockQuantity,
     item.stock,
     item.available_stock,
     item.availableStock,
@@ -530,7 +546,14 @@ function parseOrderPayload(
       : data) as Record<string, unknown>;
 
   const supplierOrderId = String(
-    orderObj.order_code ?? orderObj.orderCode ?? orderObj.order_id ?? orderObj.orderId ?? orderObj.id ?? '',
+    orderObj.order_ref ??
+      orderObj.orderRef ??
+      orderObj.order_code ??
+      orderObj.orderCode ??
+      orderObj.order_id ??
+      orderObj.orderId ??
+      orderObj.id ??
+      '',
   ) || undefined;
   const statusStr = String(orderObj.status ?? data.status ?? '').toLowerCase();
 
@@ -549,7 +572,14 @@ function parseOrderPayload(
     null;
 
   const payloads = normalizeDeliveredPayloads(rawDelivered);
-  const rawTotal = Number(orderObj.total_price ?? orderObj.total ?? orderObj.amount ?? 0);
+  const rawTotal = Number(
+    orderObj.amount_charged ??
+      orderObj.amountCharged ??
+      orderObj.total_price ??
+      orderObj.total ??
+      orderObj.amount ??
+      0,
+  );
   const currency = String(orderObj.currency ?? defaultCurrency).toUpperCase();
   const totalCostVnd = rawTotal > 0 ? convertToVnd(rawTotal, currency, ctx.usdVndRate, ctx.idrVndRate) : undefined;
   const unitCostVnd =
@@ -718,9 +748,14 @@ export function createRestSupplierAdapter(spec: RestSupplierSpec): SupplierAdapt
     },
     async createOrder(ctx: SupplierAdapterContext, params: SupplierOrderParams): Promise<SupplierOrderResult> {
       const headers = buildAuth(spec, ctx, true);
+      const trimmedProductId = params.externalProductId.trim();
+      const productIdValue =
+        spec.numericProductId && /^\d+$/.test(trimmedProductId)
+          ? Number(trimmedProductId)
+          : params.externalProductId;
       const body: Record<string, unknown> = {
         ...(spec.extraOrderFields ?? {}),
-        [spec.productIdField ?? 'product_id']: params.externalProductId,
+        [spec.productIdField ?? 'product_id']: productIdValue,
         [spec.quantityField ?? 'quantity']: params.quantity,
       };
       if (spec.authPlacement === 'query' && ctx.apiKey) {
@@ -734,6 +769,8 @@ export function createRestSupplierAdapter(spec: RestSupplierSpec): SupplierAdapt
       if (params.customerInput) {
         if (spec.emailField === 'inputs_emails') {
           body.inputs = { emails: [params.customerInput] };
+        } else if (spec.emailField === 'customer_email') {
+          body.customer_email = params.customerInput;
         } else if (spec.emailField !== 'none') {
           body.email = params.customerInput;
         }

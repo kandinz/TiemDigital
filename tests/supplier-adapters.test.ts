@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestContext } from './helpers/testEnv.ts';
 import { registerBuiltinAdapters } from '../workers/suppliers/adapters/builtin.ts';
+import { joinSupplierUrl } from '../workers/suppliers/adapters/http.ts';
 import { getSupplierAdapter, listRegisteredAdapters } from '../workers/suppliers/registry.ts';
 import { createOrder } from '../workers/services/orders.ts';
 import { pollPendingSupplierPurchases } from '../workers/services/suppliers.ts';
@@ -12,12 +13,13 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-describe('21 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
-  it('registers all 21 real supplier adapters with proper capability groups', () => {
+describe('22 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
+  it('registers all 22 real supplier adapters with proper capability groups', () => {
     registerBuiltinAdapters();
     const list = listRegisteredAdapters();
-    expect(list).toHaveLength(21);
+    expect(list).toHaveLength(22);
     expect(getSupplierAdapter('aitools')?.capabilityGroup).toBe('key_and_lookup');
+    expect(getSupplierAdapter('aitoolify')?.capabilityGroup).toBe('key_and_lookup');
     expect(getSupplierAdapter('apisieure68')?.capabilityGroup).toBe('key_and_lookup');
     expect(getSupplierAdapter('phuongai')?.capabilityGroup).toBe('key_and_lookup');
     expect(getSupplierAdapter('chipitishop')?.capabilityGroup).toBe('key_and_lookup');
@@ -325,5 +327,183 @@ describe('21 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
     expect(capturedInit?.method).toBe('POST');
     expect(capturedInit?.body).toBe('{}');
     expect(new Headers(capturedInit?.headers).get('Content-Type')).toBe('application/json');
+  });
+
+  it('supports aitoolify Reseller API v1 balance, catalog, order, and order status lookup', async () => {
+    registerBuiltinAdapters();
+    const adapter = getSupplierAdapter('aitoolify')!;
+    const ctx = {
+      baseUrl: 'https://bot.aitoolifystudio.io/api/reseller/v1',
+      apiKey: 'fake-test-key',
+      usdVndRate: 25_000,
+    };
+
+    expect(joinSupplierUrl('https://bot.aitoolifystudio.io', '/api/reseller/v1/balance')).toBe(
+      'https://bot.aitoolifystudio.io/api/reseller/v1/balance',
+    );
+    expect(
+      joinSupplierUrl('https://bot.aitoolifystudio.io/api/reseller/v1', '/api/reseller/v1/balance'),
+    ).toBe('https://bot.aitoolifystudio.io/api/reseller/v1/balance');
+
+    const calls: Array<{ url: string; auth: string | null; body: Record<string, unknown> | null }> = [];
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+      calls.push({ url, auth: headers.get('Authorization'), body });
+
+      if (url.endsWith('/api/reseller/v1/balance')) {
+        return Response.json({ success: true, balance: 3.11, currency: 'USDT' });
+      }
+      if (url.endsWith('/api/reseller/v1/products')) {
+        return Response.json({
+          success: true,
+          products: [
+            {
+              id: 42,
+              name: 'Discounted Reseller Item',
+              description: 'Account ready',
+              price_usdt: 7.5,
+              your_cost: 6.0,
+              stock_quantity: 14,
+              is_unlimited: false,
+            },
+            {
+              id: 58,
+              name: 'Unlimited Email Upgrade',
+              price_usdt: 10,
+              your_cost: 10,
+              stock: null,
+              stock_quantity: null,
+              is_unlimited: true,
+              requires_email: true,
+            },
+            {
+              id: 99,
+              name: 'Out Of Stock Item',
+              price_usdt: 2.0,
+              your_cost: 2.0,
+              stock: 0,
+              stock_quantity: 0,
+              is_unlimited: false,
+            },
+          ],
+        });
+      }
+      if (url.endsWith('/api/reseller/v1/order')) {
+        if (body?.customer_email) {
+          return Response.json({
+            success: true,
+            order_ref: 'ORDER-EMAIL-1',
+            order_id: 201,
+            product_id: 58,
+            quantity: 1,
+            amount_charged: 10,
+            status: 'pending_invite',
+            delivered: [],
+          });
+        }
+        return Response.json({
+          success: true,
+          order_ref: 'ORDER-FAST-1',
+          order_id: 200,
+          product_id: 42,
+          quantity: 2,
+          amount_charged: 12.0,
+          status: 'completed',
+          delivered: ['acc1|pw1', 'acc2|pw2'],
+        });
+      }
+      if (url.endsWith('/api/reseller/v1/order/ORDER-EMAIL-1')) {
+        return Response.json({
+          success: true,
+          order_ref: 'ORDER-EMAIL-1',
+          status: 'completed',
+          amount_charged: 10,
+          delivered: ['invited@example.com'],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch;
+
+    const bal = await adapter.getBalance(ctx);
+    expect(bal).toEqual({
+      ok: true,
+      balanceVnd: 77_750,
+      originalBalance: 3.11,
+      currency: 'USDT',
+    });
+
+    const catalog = await adapter.listCatalog!(ctx);
+    expect(catalog).toHaveLength(3);
+    expect(catalog[0]).toMatchObject({
+      externalProductId: '42',
+      originalPrice: 6,
+      currency: 'USDT',
+      costVnd: 150_000,
+      stockCount: 14,
+      available: true,
+    });
+    expect(catalog[1]).toMatchObject({
+      externalProductId: '58',
+      stockCount: null,
+      available: true,
+    });
+    expect(catalog[2]).toMatchObject({
+      externalProductId: '99',
+      stockCount: 0,
+      available: false,
+    });
+
+    const fastOrder = await adapter.createOrder(ctx, {
+      purchaseKey: 'td_pk_fast',
+      externalProductId: '42',
+      quantity: 2,
+      maxUnitCostVnd: 200_000,
+    });
+    expect(fastOrder).toMatchObject({
+      outcome: 'succeeded',
+      supplierOrderId: 'ORDER-FAST-1',
+      deliveredPayloads: ['acc1|pw1', 'acc2|pw2'],
+      unitCostVnd: 150_000,
+      totalCostVnd: 300_000,
+    });
+
+    const inviteOrder = await adapter.createOrder(ctx, {
+      purchaseKey: 'td_pk_invite',
+      externalProductId: '58',
+      quantity: 1,
+      customerInput: 'buyer@gmail.com',
+      maxUnitCostVnd: 300_000,
+    });
+    expect(inviteOrder).toMatchObject({
+      outcome: 'processing',
+      supplierOrderId: 'ORDER-EMAIL-1',
+    });
+
+    const polled = await adapter.getOrderStatus!(ctx, 'ORDER-EMAIL-1', 'td_pk_invite');
+    expect(polled).toMatchObject({
+      outcome: 'succeeded',
+      supplierOrderId: 'ORDER-EMAIL-1',
+      deliveredPayloads: ['invited@example.com'],
+      totalCostVnd: 250_000,
+    });
+
+    const fastReq = calls.find((c) => c.url.endsWith('/api/reseller/v1/order') && !c.body?.customer_email)!;
+    expect(fastReq.auth).toBe('Bearer fake-test-key');
+    expect(fastReq.body).toEqual({
+      product_id: 42,
+      quantity: 2,
+      idempotency_key: 'td_pk_fast',
+    });
+    const inviteReq = calls.find((c) => c.url.endsWith('/api/reseller/v1/order') && c.body?.customer_email)!;
+    expect(inviteReq.body).toEqual({
+      product_id: 58,
+      quantity: 1,
+      idempotency_key: 'td_pk_invite',
+      customer_email: 'buyer@gmail.com',
+    });
+    expect(calls.every((c) => c.auth === 'Bearer fake-test-key')).toBe(true);
+    expect(calls.every((c) => c.url.startsWith('https://bot.aitoolifystudio.io/api/reseller/v1/'))).toBe(true);
   });
 });
