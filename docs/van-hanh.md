@@ -180,7 +180,8 @@ Tin nhắn được định dạng bằng tiếng Việt dễ đọc (Telegram H
 | `⚠️ TẠM NGỪNG BÁN · GIÁ VỐN BIẾN ĐỘNG` / `NGUY CƠ BÁN LỖ` | Giá vốn đổi quá 30% hoặc vượt giá bán cố định | Nút **Duyệt & bán …** / **Duyệt vốn · giữ …** / **Tăng giá lên …** hoặc **Chuyển hết hàng** |
 | `⚠️ KHO RIÊNG SẮP HẾT HÀNG` / `🚨 HẾT KHO RIÊNG KHI GIAO ĐƠN` | Kho riêng sắp hết hoặc không đủ giao | Nút **Thử giao lại đơn** (khi hết kho lúc giao) và nhập kho |
 | `📦 ĐƠN GIAO TAY MỚI` | Có đơn giao tay | Giao trong trang Đơn hàng |
-| `🎫 TICKET BẢO HÀNH MỚI` / `TICKET HỖ TRỢ MỚI` | Khách tạo ticket mới | Mở trang Ticket trả lời khách |
+| `🎫 TICKET BẢO HÀNH MỚI` / `TICKET HỖ TRỢ MỚI` | Khách tạo ticket mới (kèm đầy đủ thông tin khách, đơn hàng/sản phẩm, lý do, tiêu đề và mô tả lỗi) | Mở trang Ticket trả lời khách |
+| `🖼️ ẢNH ĐÍNH KÈM TICKET` | Khách tải ảnh bằng chứng lên ticket (gửi kèm ảnh hoặc tệp nếu Telegram từ chối định dạng) | Mở trang Ticket xem chi tiết |
 
 Tin nhắn tiếp theo của khách trong ticket đã có thì không gửi cảnh báo, nên vẫn phải mở trang ticket hằng ngày.
 

@@ -38,11 +38,21 @@ export interface SendTelegramOptions {
   replyMarkup?: TelegramInlineKeyboardMarkup;
 }
 
+export interface SendTelegramPhotoOptions {
+  caption?: string;
+  parseMode?: 'HTML';
+  replyMarkup?: TelegramInlineKeyboardMarkup;
+  fileName: string;
+  contentType: string;
+}
+
 export interface TelegramAlertField {
   label: string;
   value: string;
   code?: boolean;
   rawHtml?: boolean;
+  maxLength?: number;
+  multiline?: boolean;
 }
 
 export interface TelegramAlertInput {
@@ -174,15 +184,22 @@ export function formatTelegramAlert(input: TelegramAlertInput): string {
 
   const fieldLines: string[] = [];
   for (const field of input.fields ?? []) {
-    const value = field.value.trim();
+    const value = field.value.trim().replace(/\r\n/g, '\n');
     if (!value) continue;
     const label = escapeTelegramHtml(field.label.trim());
     if (field.rawHtml) {
       fieldLines.push(`• <b>${label}:</b> ${value}`);
     } else if (field.code) {
-      fieldLines.push(`• <b>${label}:</b> <code>${escapeTelegramHtml(truncateText(value))}</code>`);
+      const limited = truncateText(value, field.maxLength ?? 500);
+      fieldLines.push(`• <b>${label}:</b> <code>${escapeTelegramHtml(limited)}</code>`);
     } else {
-      fieldLines.push(`• <b>${label}:</b> ${escapeTelegramHtml(truncateText(value))}`);
+      const limited = truncateText(value, field.maxLength ?? 500);
+      const escaped = escapeTelegramHtml(limited);
+      if (field.multiline && limited.includes('\n')) {
+        fieldLines.push(`• <b>${label}:</b>\n${escaped}`);
+      } else {
+        fieldLines.push(`• <b>${label}:</b> ${escaped}`);
+      }
     }
   }
   if (fieldLines.length > 0) {
@@ -402,6 +419,61 @@ async function postTelegramJson(
   }
 }
 
+async function postTelegramFormData(
+  botToken: string,
+  method: string,
+  formData: FormData,
+): Promise<{ ok: boolean; status?: number; description?: string }> {
+  const endpoint = `https://api.telegram.org/bot${botToken}/${method}`;
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      body: formData,
+    });
+    const data = (await response.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+    } | null;
+    if (!response.ok || data?.ok === false) {
+      return {
+        ok: false,
+        status: response.status,
+        description: data?.description || `Telegram API returned HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, status: response.status };
+  } catch (error) {
+    return {
+      ok: false,
+      description: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function buildTelegramMediaFormData(
+  chatId: string,
+  mediaField: 'photo' | 'document',
+  bytes: ArrayBuffer,
+  options: SendTelegramPhotoOptions,
+  replyMarkup?: TelegramInlineKeyboardMarkup,
+): FormData {
+  const formData = new FormData();
+  formData.append('chat_id', chatId);
+  formData.append(mediaField, new Blob([bytes], { type: options.contentType }), options.fileName);
+  if (options.caption) {
+    if (options.parseMode) {
+      formData.append('caption', options.caption);
+      formData.append('parse_mode', options.parseMode);
+    } else {
+      formData.append('caption', truncateText(options.caption, 1024));
+    }
+  }
+  if (replyMarkup) {
+    formData.append('reply_markup', JSON.stringify(replyMarkup));
+  }
+  return formData;
+}
+
 /**
  * Đăng ký webhook nhận sự kiện bấm nút duyệt (callback_query) với Telegram.
  */
@@ -499,6 +571,68 @@ export async function sendTelegramMessage(
     return retry.ok
       ? { ok: true, status: retry.status }
       : { ok: false, status: retry.status, error: retry.description };
+  }
+
+  return { ok: false, status: firstAttempt.status, error: firstAttempt.description };
+}
+
+/**
+ * Gửi ảnh bằng chứng qua Telegram sendPhoto, tự fallback sang chú thích thuần nếu lỗi HTML
+ * và sang sendDocument nếu Telegram từ chối định dạng hoặc kích thước ảnh.
+ */
+export async function sendTelegramPhoto(
+  botToken: string,
+  chatId: string,
+  bytes: ArrayBuffer,
+  options: SendTelegramPhotoOptions,
+): Promise<TelegramApiResult> {
+  const cleanMarkup = sanitizeInlineKeyboard(options.replyMarkup?.inline_keyboard);
+  const firstAttempt = await postTelegramFormData(
+    botToken,
+    'sendPhoto',
+    buildTelegramMediaFormData(chatId, 'photo', bytes, options, cleanMarkup),
+  );
+  if (firstAttempt.ok) {
+    return { ok: true, status: firstAttempt.status };
+  }
+
+  const plainOptions: SendTelegramPhotoOptions = {
+    ...options,
+    parseMode: undefined,
+    caption: options.caption ? truncateText(stripTelegramHtml(options.caption), 1024) : undefined,
+  };
+
+  if (options.parseMode && firstAttempt.status === 400 && /parse/i.test(firstAttempt.description ?? '')) {
+    const retry = await postTelegramFormData(
+      botToken,
+      'sendPhoto',
+      buildTelegramMediaFormData(chatId, 'photo', bytes, plainOptions, cleanMarkup),
+    );
+    return retry.ok
+      ? { ok: true, status: retry.status }
+      : { ok: false, status: retry.status, error: retry.description };
+  }
+
+  if (firstAttempt.status === 400) {
+    const docAttempt = await postTelegramFormData(
+      botToken,
+      'sendDocument',
+      buildTelegramMediaFormData(chatId, 'document', bytes, options, cleanMarkup),
+    );
+    if (docAttempt.ok) {
+      return { ok: true, status: docAttempt.status };
+    }
+    if (options.parseMode && docAttempt.status === 400 && /parse/i.test(docAttempt.description ?? '')) {
+      const docRetry = await postTelegramFormData(
+        botToken,
+        'sendDocument',
+        buildTelegramMediaFormData(chatId, 'document', bytes, plainOptions, cleanMarkup),
+      );
+      return docRetry.ok
+        ? { ok: true, status: docRetry.status }
+        : { ok: false, status: docRetry.status, error: docRetry.description };
+    }
+    return { ok: false, status: docAttempt.status, error: docAttempt.description };
   }
 
   return { ok: false, status: firstAttempt.status, error: firstAttempt.description };
@@ -760,4 +894,62 @@ export async function sendStructuredAdminAlert(
     parseMode: 'HTML',
     replyMarkup,
   });
+}
+
+/**
+ * Gửi cảnh báo quản trị kèm tệp ảnh bằng chứng tới Telegram mà không làm gián đoạn luồng tải ảnh.
+ */
+export async function sendStructuredAdminPhotoAlert(
+  env: Env,
+  input: Omit<TelegramAlertInput, 'appOrigin'> & {
+    bytes: ArrayBuffer;
+    fileName: string;
+    contentType: string;
+    context?: Record<string, unknown>;
+  },
+): Promise<void> {
+  const caption = formatTelegramAlert({ ...input, appOrigin: env.APP_ORIGIN });
+  const replyMarkup = buildTelegramAlertKeyboard({
+    buttons: input.buttons,
+    actionLabel: input.actionLabel,
+    actionPath: input.actionPath,
+    appOrigin: env.APP_ORIGIN,
+  });
+
+  if (customAlertTransport) {
+    await customAlertTransport(caption, {
+      ...input.context,
+      ...(replyMarkup ? { replyMarkup } : {}),
+      attachment: {
+        fileName: input.fileName,
+        contentType: input.contentType,
+        sizeBytes: input.bytes.byteLength,
+      },
+    });
+    return;
+  }
+
+  const config = await resolveTelegramAlertConfig(env);
+  if (!config) {
+    console.info('Telegram photo alert skipped (disabled or not configured)', {
+      fileName: input.fileName,
+      context: input.context,
+    });
+    return;
+  }
+
+  const result = await sendTelegramPhoto(config.botToken, config.chatId, input.bytes, {
+    caption,
+    parseMode: 'HTML',
+    replyMarkup,
+    fileName: input.fileName,
+    contentType: input.contentType,
+  });
+  if (!result.ok) {
+    console.error('Telegram photo alert delivery failed', {
+      status: result.status,
+      error: result.error,
+      fileName: input.fileName,
+    });
+  }
 }

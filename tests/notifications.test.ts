@@ -12,6 +12,7 @@ import {
   sanitizeInlineKeyboard,
   sendAdminTelegramAlert,
   sendTelegramMessage,
+  sendTelegramPhoto,
   setAlertTransport,
 } from '../workers/services/notifications.ts';
 import { registerSupplierAdapter } from '../workers/suppliers/registry.ts';
@@ -186,6 +187,116 @@ describe('Telegram Vietnamese formatting & inline approvals', () => {
     expect(calls[1].body?.parse_mode).toBeUndefined();
     expect(calls[1].body?.text).toBe('Xin chào & test');
     expect(calls[1].body?.reply_markup).toBeTruthy();
+  });
+
+  it('supports multiline formatting and custom maxLength while keeping default 500-char limit', () => {
+    const longText = `Dòng 1 <tag>\r\nDòng 2 & "${'a'.repeat(650)}"`;
+    const formatted = formatTelegramAlert({
+      icon: '🎫',
+      title: 'TICKET TEST',
+      fields: [
+        { label: 'Mặc định', value: 'y'.repeat(600) },
+        { label: 'Mô tả lỗi', value: longText, maxLength: 1000, multiline: true },
+        { label: 'Một dòng', value: 'Giá trị đơn', multiline: true },
+      ],
+    });
+
+    expect(formatted).toContain(`• <b>Mặc định:</b> ${'y'.repeat(499)}…`);
+    expect(formatted).toContain(
+      `• <b>Mô tả lỗi:</b>\nDòng 1 &lt;tag&gt;\nDòng 2 &amp; &quot;${'a'.repeat(650)}&quot;`,
+    );
+    expect(formatted).toContain('• <b>Một dòng:</b> Giá trị đơn');
+  });
+
+  it('sends photo alerts with HTML fallback and sendDocument fallback on non-parse HTTP 400', async () => {
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer;
+    const calls: Array<{ method: string; formData: FormData }> = [];
+
+    const mockFormFetch = (
+      handler?: (method: string, attempt: number) => Response | null,
+    ) => {
+      let attempt = 0;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        attempt += 1;
+        const url = String(input);
+        const match = /\/bot[^/]+\/([^?]+)/.exec(url);
+        const method = match?.[1] ?? url;
+        calls.push({ method, formData: init?.body as FormData });
+        if (handler) {
+          const custom = handler(method, attempt);
+          if (custom) return custom;
+        }
+        return new Response(JSON.stringify({ ok: true, result: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+    };
+
+    // 1. Happy path via sendPhoto
+    calls.length = 0;
+    mockFormFetch();
+    const okRes = await sendTelegramPhoto(BOT_TOKEN, ADMIN_CHAT_ID, pngBytes, {
+      caption: '<b>Ảnh</b> bằng chứng',
+      parseMode: 'HTML',
+      fileName: 'proof.png',
+      contentType: 'image/png',
+      replyMarkup: { inline_keyboard: [[{ text: 'Mở', url: 'https://tiemdigital.pages.dev/admin/tickets' }]] },
+    });
+    expect(okRes.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe('sendPhoto');
+    expect(calls[0].formData.get('chat_id')).toBe(ADMIN_CHAT_ID);
+    expect(calls[0].formData.get('caption')).toBe('<b>Ảnh</b> bằng chứng');
+    expect(calls[0].formData.get('parse_mode')).toBe('HTML');
+    expect(calls[0].formData.get('photo')).toBeTruthy();
+    expect(calls[0].formData.get('reply_markup')).toContain('Mở');
+
+    // 2. HTML parse error falls back to plain-caption sendPhoto
+    calls.length = 0;
+    mockFormFetch((_method, attempt) => {
+      if (attempt === 1) {
+        return new Response(
+          JSON.stringify({ ok: false, description: "Bad Request: can't parse entities" }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return null;
+    });
+    const parseFallback = await sendTelegramPhoto(BOT_TOKEN, ADMIN_CHAT_ID, pngBytes, {
+      caption: '<b>Ảnh</b> &amp; test',
+      parseMode: 'HTML',
+      fileName: 'proof.png',
+      contentType: 'image/png',
+    });
+    expect(parseFallback.ok).toBe(true);
+    expect(calls.map((c) => c.method)).toEqual(['sendPhoto', 'sendPhoto']);
+    expect(calls[1].formData.get('parse_mode')).toBeNull();
+    expect(calls[1].formData.get('caption')).toBe('Ảnh & test');
+
+    // 3. Non-parse HTTP 400 falls back to sendDocument
+    calls.length = 0;
+    mockFormFetch((method) => {
+      if (method === 'sendPhoto') {
+        return new Response(
+          JSON.stringify({ ok: false, description: 'Bad Request: IMAGE_PROCESS_FAILED' }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return null;
+    });
+    const docFallback = await sendTelegramPhoto(BOT_TOKEN, ADMIN_CHAT_ID, pngBytes, {
+      caption: '<b>Ảnh</b> webp',
+      parseMode: 'HTML',
+      fileName: 'proof.webp',
+      contentType: 'image/webp',
+      replyMarkup: { inline_keyboard: [[{ text: 'Mở', url: 'https://tiemdigital.pages.dev/admin/tickets' }]] },
+    });
+    expect(docFallback.ok).toBe(true);
+    expect(calls.map((c) => c.method)).toEqual(['sendPhoto', 'sendDocument']);
+    expect(calls[1].formData.get('document')).toBeTruthy();
+    expect(calls[1].formData.get('parse_mode')).toBe('HTML');
+    expect(calls[1].formData.get('reply_markup')).toContain('Mở');
   });
 
   it('recovers from HTTP 409 webhook conflict during detectTelegramChats', async () => {

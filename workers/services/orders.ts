@@ -325,7 +325,10 @@ export async function fulfillOrder(env: Env, orderId: string, nowMs: number = Da
             { label: 'Sản phẩm', value: item.product_name },
             { label: 'Số lượng', value: String(remaining) },
             ...(item.customer_input_value
-              ? [{ label: 'Khách nhập', value: item.customer_input_value.slice(0, 120) }]
+              ? [{ label: 'Khách nhập', value: item.customer_input_value, multiline: true }]
+              : []),
+            ...(order.customer_note.trim()
+              ? [{ label: 'Ghi chú đơn', value: order.customer_note, multiline: true }]
               : []),
             { label: 'Ticket', value: ticket.code, code: true },
           ],

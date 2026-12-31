@@ -11,12 +11,45 @@ import { createDisplayCode, createId } from '../lib/ids.ts';
 import { encryptSecret } from '../lib/crypto.ts';
 import { isWarrantyEligible } from '../lib/warranty.ts';
 import { recordAuditLog } from './audit.ts';
-import { sendStructuredAdminAlert } from './notifications.ts';
+import {
+  sendStructuredAdminAlert,
+  sendStructuredAdminPhotoAlert,
+  type TelegramAlertField,
+} from './notifications.ts';
 import type { DeliveredItemRow, OrderItemRow } from './orders.ts';
 import { creditWalletAtomic } from './wallet.ts';
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+const TICKET_REASON_LABELS: Record<string, string> = {
+  login_failed: 'Không đăng nhập được / sai mật khẩu',
+  subscription_lost: 'Mất gói bản quyền giữa chừng',
+  key_invalid: 'Key báo lỗi khi kích hoạt',
+  other: 'Lý do khác',
+};
+
+/**
+ * Chuyển mã lý do yêu cầu bảo hành sang nhãn tiếng Việt dễ đọc; giữ nguyên nếu là mã tùy chỉnh.
+ */
+export function formatTicketReason(reasonCode?: string | null): string | null {
+  const normalized = reasonCode?.trim();
+  if (!normalized) {
+    return null;
+  }
+  return TICKET_REASON_LABELS[normalized] ?? normalized;
+}
+
+function formatCustomerLabel(
+  user: { username?: string | null; displayUsername?: string | null; name?: string | null } | null,
+  fallbackUserId: string,
+): string {
+  const username = (user?.displayUsername || user?.username || '').trim();
+  const name = (user?.name || '').trim();
+  if (name && username && name.toLowerCase() !== username.toLowerCase()) {
+    return `${name} (${username})`;
+  }
+  return username || name || fallbackUserId;
+}
 
 export interface TicketRow {
   id: string;
@@ -74,6 +107,10 @@ export async function createCustomerTicket(
   let orderId = params.orderId ?? null;
   let orderItemId: string | null = null;
   let supplierId: string | null = null;
+  let orderCode: string | null = null;
+  let productName: string | null = null;
+  let customerInputValue: string | null = null;
+  let orderCustomerNote: string | null = null;
 
   if (params.category === 'warranty_claim') {
     if (!params.deliveredItemId) {
@@ -81,13 +118,25 @@ export async function createCustomerTicket(
     }
     const unit = await db
       .prepare(
-        `SELECT di.*, o.user_id AS owner_id
+        `SELECT di.*, o.user_id AS owner_id, o.order_code AS order_code,
+                o.customer_note AS order_customer_note,
+                oi.product_name AS product_name,
+                oi.customer_input_value AS customer_input_value
          FROM delivered_items di
          JOIN orders o ON o.id = di.order_id
+         JOIN order_items oi ON oi.id = di.order_item_id
          WHERE di.id = ?1`,
       )
       .bind(params.deliveredItemId)
-      .first<DeliveredItemRow & { owner_id: string }>();
+      .first<
+        DeliveredItemRow & {
+          owner_id: string;
+          order_code: string;
+          order_customer_note: string | null;
+          product_name: string;
+          customer_input_value: string | null;
+        }
+      >();
 
     if (!unit) {
       return { ok: false, error: 'Delivered unit not found', statusCode: 404 };
@@ -105,6 +154,19 @@ export async function createCustomerTicket(
     orderId = unit.order_id;
     orderItemId = unit.order_item_id;
     supplierId = unit.supplier_id;
+    orderCode = unit.order_code;
+    productName = unit.product_name;
+    customerInputValue = unit.customer_input_value;
+    orderCustomerNote = unit.order_customer_note;
+  } else if (orderId) {
+    const ownedOrder = await db
+      .prepare('SELECT order_code, customer_note FROM orders WHERE id = ?1 AND user_id = ?2')
+      .bind(orderId, params.userId)
+      .first<{ order_code: string; customer_note: string | null }>();
+    if (ownedOrder) {
+      orderCode = ownedOrder.order_code;
+      orderCustomerNote = ownedOrder.customer_note;
+    }
   }
 
   const ticketId = createId('tkt');
@@ -159,16 +221,48 @@ export async function createCustomerTicket(
     .bind(ticketId)
     .first<TicketRow>();
 
+  const customer = await db
+    .prepare('SELECT username, displayUsername, name FROM user WHERE id = ?1')
+    .bind(params.userId)
+    .first<{ username: string | null; displayUsername: string | null; name: string | null }>();
+  const customerLabel = formatCustomerLabel(customer, params.userId);
+  const subjectText = params.subject.trim();
+  const descriptionText = params.description.trim();
+  const reasonLabel = formatTicketReason(params.reasonCode);
   const isWarranty = params.category === 'warranty_claim';
+
+  const alertFields: TelegramAlertField[] = [
+    { label: 'Mã ticket', value: ticketCode, code: true },
+    { label: 'Khách hàng', value: customerLabel },
+    { label: 'Phân loại', value: isWarranty ? 'Yêu cầu bảo hành' : 'Hỗ trợ chung' },
+    { label: 'Mức ưu tiên', value: isWarranty ? 'Cao' : 'Bình thường' },
+    ...(orderCode ? [{ label: 'Mã đơn', value: orderCode, code: true }] : []),
+    ...(productName ? [{ label: 'Sản phẩm', value: productName }] : []),
+    ...(customerInputValue?.trim()
+      ? [{ label: 'Thông tin đơn', value: customerInputValue, multiline: true }]
+      : []),
+    ...(orderCustomerNote?.trim()
+      ? [{ label: 'Ghi chú đơn', value: orderCustomerNote, multiline: true }]
+      : []),
+    ...(reasonLabel ? [{ label: 'Lý do', value: reasonLabel }] : []),
+    { label: 'Tiêu đề', value: subjectText },
+  ];
+  const usedChars = alertFields.reduce(
+    (sum, field) => sum + field.label.length + field.value.length + 6,
+    120,
+  );
+  const descriptionBudget = Math.max(500, Math.min(3000, 3950 - usedChars));
+  alertFields.push({
+    label: isWarranty ? 'Mô tả lỗi' : 'Nội dung',
+    value: descriptionText,
+    maxLength: descriptionBudget,
+    multiline: true,
+  });
+
   await sendStructuredAdminAlert(env, {
     icon: '🎫',
     title: isWarranty ? 'TICKET BẢO HÀNH MỚI' : 'TICKET HỖ TRỢ MỚI',
-    fields: [
-      { label: 'Mã ticket', value: ticketCode, code: true },
-      { label: 'Phân loại', value: isWarranty ? 'Yêu cầu bảo hành' : 'Hỗ trợ chung' },
-      { label: 'Mức ưu tiên', value: isWarranty ? 'Cao' : 'Bình thường' },
-      { label: 'Tiêu đề', value: params.subject.trim() },
-    ],
+    fields: alertFields,
     action: 'Phản hồi khách',
     actionLabel: 'Quản trị → Ticket',
     actionPath: '/admin/tickets',
@@ -228,6 +322,32 @@ export async function uploadTicketAttachment(
   )
     .bind(attachmentId, params.ticketId, params.userId, safeName, params.contentType, params.bytes.byteLength, storageKey, nowMs)
     .run();
+
+  if (params.userRole !== 'admin') {
+    const customer = await env.DB.prepare(
+      'SELECT username, displayUsername, name FROM user WHERE id = ?1',
+    )
+      .bind(params.userId)
+      .first<{ username: string | null; displayUsername: string | null; name: string | null }>();
+    const customerLabel = formatCustomerLabel(customer, params.userId);
+    await sendStructuredAdminPhotoAlert(env, {
+      icon: '🖼️',
+      title: 'ẢNH ĐÍNH KÈM TICKET',
+      fields: [
+        { label: 'Mã ticket', value: ticket.ticket_code, code: true },
+        { label: 'Khách hàng', value: customerLabel },
+        { label: 'Tiêu đề', value: ticket.subject, maxLength: 200 },
+        { label: 'Tệp', value: safeName, code: true, maxLength: 120 },
+      ],
+      action: 'Xem chi tiết',
+      actionLabel: 'Quản trị → Ticket',
+      actionPath: '/admin/tickets',
+      bytes: payload,
+      fileName: safeName,
+      contentType: params.contentType,
+      context: { ticketId: params.ticketId, attachmentId },
+    });
+  }
 
   return {
     ok: true,
