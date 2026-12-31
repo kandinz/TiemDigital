@@ -321,9 +321,31 @@ export async function purchaseFromOffers(
     }
 
     const balance = await adapter.getBalance(ctx);
+    const hasNumericBalance =
+      balance.ok &&
+      !balance.unsupported &&
+      Number.isFinite(balance.balanceVnd) &&
+      balance.balanceVnd < Number.MAX_SAFE_INTEGER;
+    if (hasNumericBalance) {
+      await db
+        .prepare(
+          `UPDATE suppliers
+           SET balance_vnd = ?1, balance_original = ?2, balance_currency = ?3,
+               balance_error = NULL, last_synced_at = ?4, updated_at = ?4
+           WHERE id = ?5`,
+        )
+        .bind(
+          Math.max(0, Math.round(balance.balanceVnd)),
+          balance.originalBalance ?? null,
+          balance.currency ?? null,
+          nowMs,
+          offer.supplier_id,
+        )
+        .run();
+    }
     const maxAffordableQty =
       quote.costVnd > 0 ? Math.floor(balance.balanceVnd / quote.costVnd) : remaining;
-    if (balance.ok && balance.balanceVnd < offer.low_balance_threshold_vnd) {
+    if (hasNumericBalance && balance.balanceVnd < offer.low_balance_threshold_vnd) {
       await sendAdminTelegramAlert(
         env,
         `[SUPPLIER] Low balance alert for ${offer.supplier_code}: ${balance.balanceVnd} VND (threshold ${offer.low_balance_threshold_vnd})`,
@@ -1518,5 +1540,327 @@ export async function syncActiveSupplierPrices(
     updatedProducts,
     pausedProducts,
     restockedProducts,
+  };
+}
+
+export interface SupplierBalanceSyncItem {
+  supplierId: string;
+  code: string;
+  name: string;
+  ok: boolean;
+  unsupported: boolean;
+  balanceVnd: number;
+  balanceOriginal: number | null;
+  balanceCurrency: string | null;
+  lastSyncedAt: number | null;
+  error: string | null;
+}
+
+export interface SupplierBalancesSyncSummary {
+  totalSuppliers: number;
+  syncedBalances: number;
+  failedBalances: number;
+  unsupportedBalances: number;
+  usdVndRate: number;
+  idrVndRate: number;
+  syncedAt: number;
+  results: SupplierBalanceSyncItem[];
+}
+
+interface BalanceSyncSupplierRow {
+  id: string;
+  code: string;
+  name: string;
+  adapter_key: string;
+  base_url: string;
+  api_key_encrypted: string | null;
+  balance_vnd: number;
+  balance_original: number | null;
+  balance_currency: string | null;
+  last_synced_at: number | null;
+}
+
+/** Đồng bộ số dư cho một nhà cung cấp và bảo toàn số dư cũ nếu gặp lỗi tạm thời. */
+async function syncSupplierBalanceRow(
+  env: Env,
+  sup: BalanceSyncSupplierRow,
+  rates: { usdVndRate: number; idrVndRate: number },
+  nowMs: number,
+  timeoutMs: number,
+): Promise<{ adapterMissing?: boolean; item: SupplierBalanceSyncItem }> {
+  const adapter = getSupplierAdapter(sup.adapter_key);
+  if (!adapter) {
+    const error = `Adapter ${sup.adapter_key} not registered`;
+    await env.DB.prepare('UPDATE suppliers SET balance_error = ?1, updated_at = ?2 WHERE id = ?3')
+      .bind(error.slice(0, 240), nowMs, sup.id)
+      .run();
+    return {
+      adapterMissing: true,
+      item: {
+        supplierId: sup.id,
+        code: sup.code,
+        name: sup.name,
+        ok: false,
+        unsupported: false,
+        balanceVnd: Number(sup.balance_vnd ?? 0),
+        balanceOriginal:
+          sup.balance_original === null || sup.balance_original === undefined
+            ? null
+            : Number(sup.balance_original),
+        balanceCurrency: sup.balance_currency ?? null,
+        lastSyncedAt: sup.last_synced_at ?? null,
+        error,
+      },
+    };
+  }
+
+  if (adapter.supportsBalance === false) {
+    await env.DB.prepare(
+      `UPDATE suppliers
+       SET balance_original = NULL, balance_currency = NULL, balance_error = NULL,
+           last_synced_at = ?1, updated_at = ?1
+       WHERE id = ?2`,
+    )
+      .bind(nowMs, sup.id)
+      .run();
+    return {
+      item: {
+        supplierId: sup.id,
+        code: sup.code,
+        name: sup.name,
+        ok: true,
+        unsupported: true,
+        balanceVnd: 0,
+        balanceOriginal: null,
+        balanceCurrency: null,
+        lastSyncedAt: nowMs,
+        error: null,
+      },
+    };
+  }
+
+  if (!sup.base_url.trim()) {
+    const error = 'Missing supplier base URL';
+    await env.DB.prepare('UPDATE suppliers SET balance_error = ?1, updated_at = ?2 WHERE id = ?3')
+      .bind(error, nowMs, sup.id)
+      .run();
+    return {
+      item: {
+        supplierId: sup.id,
+        code: sup.code,
+        name: sup.name,
+        ok: false,
+        unsupported: false,
+        balanceVnd: Number(sup.balance_vnd ?? 0),
+        balanceOriginal:
+          sup.balance_original === null || sup.balance_original === undefined
+            ? null
+            : Number(sup.balance_original),
+        balanceCurrency: sup.balance_currency ?? null,
+        lastSyncedAt: sup.last_synced_at ?? null,
+        error,
+      },
+    };
+  }
+
+  let bal;
+  try {
+    const apiKey = sup.api_key_encrypted
+      ? await decryptSecret(sup.api_key_encrypted, env.DELIVERY_KEY)
+      : '';
+    bal = await adapter.getBalance({
+      baseUrl: sup.base_url,
+      apiKey,
+      usdVndRate: rates.usdVndRate,
+      idrVndRate: rates.idrVndRate,
+      timeoutMs,
+    });
+  } catch (err) {
+    bal = {
+      ok: false,
+      balanceVnd: 0,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  if (
+    bal.ok &&
+    (bal.unsupported || !Number.isFinite(bal.balanceVnd) || bal.balanceVnd >= Number.MAX_SAFE_INTEGER)
+  ) {
+    await env.DB.prepare(
+      `UPDATE suppliers
+       SET balance_original = NULL, balance_currency = NULL, balance_error = NULL,
+           last_synced_at = ?1, updated_at = ?1
+       WHERE id = ?2`,
+    )
+      .bind(nowMs, sup.id)
+      .run();
+    return {
+      item: {
+        supplierId: sup.id,
+        code: sup.code,
+        name: sup.name,
+        ok: true,
+        unsupported: true,
+        balanceVnd: 0,
+        balanceOriginal: null,
+        balanceCurrency: null,
+        lastSyncedAt: nowMs,
+        error: null,
+      },
+    };
+  }
+
+  if (bal.ok) {
+    const balanceVnd = Math.max(0, Math.round(bal.balanceVnd));
+    const balanceOriginal =
+      bal.originalBalance === undefined ? null : bal.originalBalance;
+    const balanceCurrency = bal.currency ?? null;
+    await env.DB.prepare(
+      `UPDATE suppliers
+       SET balance_vnd = ?1, balance_original = ?2, balance_currency = ?3,
+           balance_error = NULL, last_synced_at = ?4, updated_at = ?4
+       WHERE id = ?5`,
+    )
+      .bind(balanceVnd, balanceOriginal, balanceCurrency, nowMs, sup.id)
+      .run();
+    return {
+      item: {
+        supplierId: sup.id,
+        code: sup.code,
+        name: sup.name,
+        ok: true,
+        unsupported: false,
+        balanceVnd,
+        balanceOriginal,
+        balanceCurrency,
+        lastSyncedAt: nowMs,
+        error: null,
+      },
+    };
+  }
+
+  const error = (bal.error ?? 'Unable to sync supplier balance').slice(0, 240);
+  await env.DB.prepare('UPDATE suppliers SET balance_error = ?1, updated_at = ?2 WHERE id = ?3')
+    .bind(error, nowMs, sup.id)
+    .run();
+  return {
+    item: {
+      supplierId: sup.id,
+      code: sup.code,
+      name: sup.name,
+      ok: false,
+      unsupported: false,
+      balanceVnd: Number(sup.balance_vnd ?? 0),
+      balanceOriginal:
+        sup.balance_original === null || sup.balance_original === undefined
+          ? null
+          : Number(sup.balance_original),
+      balanceCurrency: sup.balance_currency ?? null,
+      lastSyncedAt: sup.last_synced_at ?? null,
+      error,
+    },
+  };
+}
+
+/** Đồng bộ số dư trực tiếp từ API của một nhà cung cấp cụ thể. */
+export async function syncSupplierBalance(
+  env: Env,
+  supplierId: string,
+  nowMs: number = Date.now(),
+  timeoutMs = 10_000,
+): Promise<{ adapterMissing?: boolean; item: SupplierBalanceSyncItem } | null> {
+  const [usdVndRate, idrVndRate, sup] = await Promise.all([
+    getSetting<number>(env.DB, 'pricing.usd_vnd_rate', 25_500),
+    getSetting<number>(env.DB, 'pricing.idr_vnd_rate', 1.65),
+    env.DB.prepare(
+      `SELECT id, code, name, adapter_key, base_url, api_key_encrypted,
+              balance_vnd, balance_original, balance_currency, last_synced_at
+       FROM suppliers
+       WHERE id = ?1`,
+    )
+      .bind(supplierId)
+      .first<BalanceSyncSupplierRow>(),
+  ]);
+
+  if (!sup) {
+    return null;
+  }
+
+  return syncSupplierBalanceRow(env, sup, { usdVndRate, idrVndRate }, nowMs, timeoutMs);
+}
+
+/** Đồng bộ song song số dư ví cho toàn bộ nhà cung cấp đang hoạt động. */
+export async function syncActiveSupplierBalances(
+  env: Env,
+  nowMs: number = Date.now(),
+  options: { timeoutMs?: number } = {},
+): Promise<SupplierBalancesSyncSummary> {
+  const timeoutMs = options.timeoutMs ?? 8_000;
+  const [usdVndRate, idrVndRate, suppliersRes] = await Promise.all([
+    getSetting<number>(env.DB, 'pricing.usd_vnd_rate', 25_500),
+    getSetting<number>(env.DB, 'pricing.idr_vnd_rate', 1.65),
+    env.DB.prepare(
+      `SELECT id, code, name, adapter_key, base_url, api_key_encrypted,
+              balance_vnd, balance_original, balance_currency, last_synced_at
+       FROM suppliers
+       WHERE is_active = 1
+       ORDER BY sort_order ASC, name ASC`,
+    ).all<BalanceSyncSupplierRow>(),
+  ]);
+
+  const rows = suppliersRes.results;
+  const settled = await Promise.allSettled(
+    rows.map((sup) =>
+      syncSupplierBalanceRow(env, sup, { usdVndRate, idrVndRate }, nowMs, timeoutMs),
+    ),
+  );
+
+  const results: SupplierBalanceSyncItem[] = [];
+  let syncedBalances = 0;
+  let failedBalances = 0;
+  let unsupportedBalances = 0;
+
+  settled.forEach((entry, idx) => {
+    const sup = rows[idx];
+    if (entry.status === 'fulfilled') {
+      const item = entry.value.item;
+      results.push(item);
+      if (item.unsupported) {
+        unsupportedBalances += 1;
+      } else if (item.ok) {
+        syncedBalances += 1;
+      } else {
+        failedBalances += 1;
+      }
+    } else {
+      failedBalances += 1;
+      results.push({
+        supplierId: sup.id,
+        code: sup.code,
+        name: sup.name,
+        ok: false,
+        unsupported: false,
+        balanceVnd: Number(sup.balance_vnd ?? 0),
+        balanceOriginal:
+          sup.balance_original === null || sup.balance_original === undefined
+            ? null
+            : Number(sup.balance_original),
+        balanceCurrency: sup.balance_currency ?? null,
+        lastSyncedAt: sup.last_synced_at ?? null,
+        error: entry.reason instanceof Error ? entry.reason.message : String(entry.reason),
+      });
+    }
+  });
+
+  return {
+    totalSuppliers: rows.length,
+    syncedBalances,
+    failedBalances,
+    unsupportedBalances,
+    usdVndRate,
+    idrVndRate,
+    syncedAt: nowMs,
+    results,
   };
 }

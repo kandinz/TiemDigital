@@ -28,6 +28,28 @@ export function formatOriginalPrice(
   return `${Math.round(amount).toLocaleString('en-US')} ${cur}`;
 }
 
+/** Định dạng số dư ngoại tệ gốc (USD/USDT/IDR, cho phép bằng 0); trả về null nếu là VND hoặc chưa có dữ liệu. */
+export function formatOriginalBalance(
+  amount: number | null | undefined,
+  currency: string | null | undefined,
+): string | null {
+  if (amount === null || amount === undefined || !Number.isFinite(amount) || amount < 0 || !currency) {
+    return null;
+  }
+  const cur = currency.trim().toUpperCase();
+  if (!cur || cur === 'VND' || cur === 'VNĐ') {
+    return null;
+  }
+  if (cur === 'USD' || cur === 'USDT') {
+    const formatted = amount.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: amount < 100 ? 4 : 2,
+    });
+    return `$${formatted} ${cur}`;
+  }
+  return `${Math.round(amount).toLocaleString('en-US')} ${cur}`;
+}
+
 export function formatCompactVnd(amount: number): string {
   const abs = Math.abs(amount);
   const sign = amount < 0 ? '-' : '';

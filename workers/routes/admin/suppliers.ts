@@ -6,7 +6,11 @@ import { createId } from '../../lib/ids.ts';
 import { getSetting } from '../../lib/settings.ts';
 import { getSupplierAdapter, listRegisteredAdapters } from '../../suppliers/registry.ts';
 import { recordAuditLog } from '../../services/audit.ts';
-import { syncActiveSupplierPrices } from '../../services/suppliers.ts';
+import {
+  syncActiveSupplierBalances,
+  syncActiveSupplierPrices,
+  syncSupplierBalance,
+} from '../../services/suppliers.ts';
 import { getSupplierWarrantyAnalytics } from '../../services/tickets.ts';
 
 export const adminSupplierRoutes = new Hono<AppEnv>();
@@ -36,13 +40,16 @@ const bulkImportSchema = z.object({
 });
 
 adminSupplierRoutes.get('/', async (c) => {
-  const [analytics, rawSuppliers] = await Promise.all([
+  const [usdVndRate, idrVndRate, analytics, rawSuppliers] = await Promise.all([
+    getSetting<number>(c.env.DB, 'pricing.usd_vnd_rate', 25_500),
+    getSetting<number>(c.env.DB, 'pricing.idr_vnd_rate', 1.65),
     getSupplierWarrantyAnalytics(c.env.DB),
     c.env.DB.prepare(
       `SELECT id, code, name, adapter_key, capability_group, base_url,
               api_key_encrypted IS NOT NULL AS has_api_key,
               bot_url, badge_color, sort_order,
-              balance_vnd, low_balance_threshold_vnd, retry_on_timeout, is_active, last_synced_at
+              balance_vnd, balance_original, balance_currency, balance_error,
+              low_balance_threshold_vnd, retry_on_timeout, is_active, last_synced_at
        FROM suppliers
        ORDER BY sort_order ASC, name ASC`,
     ).all(),
@@ -51,9 +58,12 @@ adminSupplierRoutes.get('/', async (c) => {
   const analyticsMap = new Map(analytics.map((a) => [a.supplierId, a]));
 
   return c.json({
+    usdVndRate,
+    idrVndRate,
     registeredAdapters: listRegisteredAdapters(),
     suppliers: rawSuppliers.results.map((s) => {
       const stats = analyticsMap.get(String(s.id));
+      const adapter = getSupplierAdapter(String(s.adapter_key));
       return {
         id: s.id,
         code: s.code,
@@ -65,8 +75,16 @@ adminSupplierRoutes.get('/', async (c) => {
         botUrl: s.bot_url ?? null,
         badgeColor: s.badge_color ?? null,
         sortOrder: Number(s.sort_order ?? 0),
-        balanceVnd: s.balance_vnd,
-        lowBalanceThresholdVnd: s.low_balance_threshold_vnd,
+        balanceVnd: Number(s.balance_vnd ?? 0),
+        balanceOriginal:
+          s.balance_original === null || s.balance_original === undefined
+            ? null
+            : Number(s.balance_original),
+        balanceCurrency: s.balance_currency ? String(s.balance_currency) : null,
+        balanceError: s.balance_error ? String(s.balance_error) : null,
+        supportsBalance: adapter ? adapter.supportsBalance !== false : true,
+        defaultCurrency: adapter?.defaultCurrency ?? 'VND',
+        lowBalanceThresholdVnd: Number(s.low_balance_threshold_vnd ?? 0),
         retryOnTimeout: s.retry_on_timeout === 1,
         isActive: s.is_active === 1,
         lastSyncedAt: s.last_synced_at,
@@ -383,82 +401,53 @@ adminSupplierRoutes.delete('/:id', async (c) => {
 
 adminSupplierRoutes.post('/:id/sync', async (c) => {
   const id = c.req.param('id');
-  const sup = await c.env.DB.prepare(
-    'SELECT id, code, adapter_key, base_url, api_key_encrypted FROM suppliers WHERE id = ?1',
-  )
-    .bind(id)
-    .first<{
-      id: string;
-      code: string;
-      adapter_key: string;
-      base_url: string;
-      api_key_encrypted: string | null;
-    }>();
-  if (!sup) {
+  const outcome = await syncSupplierBalance(c.env, id);
+  if (!outcome) {
     return c.json({ error: 'Supplier not found' }, 404);
   }
-  const adapter = getSupplierAdapter(sup.adapter_key);
-  if (!adapter) {
-    return c.json({ ok: false, balanceVnd: 0, error: `Adapter ${sup.adapter_key} not registered` }, 400);
+  const { adapterMissing, item } = outcome;
+  if (adapterMissing) {
+    return c.json(
+      {
+        ok: false,
+        unsupported: false,
+        balanceVnd: item.balanceVnd,
+        balanceOriginal: item.balanceOriginal,
+        balanceCurrency: item.balanceCurrency,
+        lastSyncedAt: item.lastSyncedAt,
+        error: item.error ?? 'Adapter not registered',
+      },
+      400,
+    );
   }
-  const [usdVndRate, idrVndRate] = await Promise.all([
-    getSetting<number>(c.env.DB, 'pricing.usd_vnd_rate', 25_500),
-    getSetting<number>(c.env.DB, 'pricing.idr_vnd_rate', 1.65),
-  ]);
-  const apiKey = sup.api_key_encrypted
-    ? await decryptSecret(sup.api_key_encrypted, c.env.DELIVERY_KEY)
-    : '';
-  const bal = await adapter.getBalance({ baseUrl: sup.base_url, apiKey, usdVndRate, idrVndRate });
-  const nowMs = Date.now();
-  if (bal.ok && Number.isFinite(bal.balanceVnd) && bal.balanceVnd < Number.MAX_SAFE_INTEGER) {
-    await c.env.DB.prepare('UPDATE suppliers SET balance_vnd = ?1, last_synced_at = ?2, updated_at = ?2 WHERE id = ?3')
-      .bind(bal.balanceVnd, nowMs, sup.id)
-      .run();
-    return c.json({ ok: true, balanceVnd: bal.balanceVnd, lastSyncedAt: nowMs });
-  }
-  if (bal.ok) {
-    await c.env.DB.prepare('UPDATE suppliers SET last_synced_at = ?1, updated_at = ?1 WHERE id = ?2')
-      .bind(nowMs, sup.id)
-      .run();
-    return c.json({ ok: true, balanceVnd: 0, lastSyncedAt: nowMs, note: 'Supplier does not expose wallet balance' });
-  }
-  return c.json({ ok: false, balanceVnd: 0, error: bal.error ?? 'Unable to sync supplier balance' });
+  return c.json({
+    ok: item.ok,
+    unsupported: item.unsupported,
+    balanceVnd: item.balanceVnd,
+    balanceOriginal: item.balanceOriginal,
+    balanceCurrency: item.balanceCurrency,
+    lastSyncedAt: item.lastSyncedAt,
+    ...(item.unsupported ? { note: 'Supplier does not expose wallet balance' } : {}),
+    ...(item.error ? { error: item.error } : {}),
+  });
+});
+
+adminSupplierRoutes.post('/sync-balances', async (c) => {
+  const summary = await syncActiveSupplierBalances(c.env);
+  return c.json({ ok: true, ...summary });
 });
 
 adminSupplierRoutes.post('/sync-now', async (c) => {
-  const [usdVndRate, idrVndRate] = await Promise.all([
-    getSetting<number>(c.env.DB, 'pricing.usd_vnd_rate', 25_500),
-    getSetting<number>(c.env.DB, 'pricing.idr_vnd_rate', 1.65),
-  ]);
-  const suppliers = await c.env.DB.prepare(
-    'SELECT id, adapter_key, base_url, api_key_encrypted FROM suppliers WHERE is_active = 1',
-  ).all<{ id: string; adapter_key: string; base_url: string; api_key_encrypted: string | null }>();
-
-  let syncedBalances = 0;
-  let failedBalances = 0;
   const nowMs = Date.now();
-  for (const sup of suppliers.results) {
-    const adapter = getSupplierAdapter(sup.adapter_key);
-    if (!adapter) {
-      failedBalances += 1;
-      continue;
-    }
-    const apiKey = sup.api_key_encrypted
-      ? await decryptSecret(sup.api_key_encrypted, c.env.DELIVERY_KEY)
-      : '';
-    const bal = await adapter.getBalance({ baseUrl: sup.base_url, apiKey, usdVndRate, idrVndRate });
-    if (bal.ok && Number.isFinite(bal.balanceVnd) && bal.balanceVnd < Number.MAX_SAFE_INTEGER) {
-      await c.env.DB.prepare('UPDATE suppliers SET balance_vnd = ?1, last_synced_at = ?2, updated_at = ?2 WHERE id = ?3')
-        .bind(bal.balanceVnd, nowMs, sup.id)
-        .run();
-      syncedBalances += 1;
-    } else if (!bal.ok) {
-      failedBalances += 1;
-    }
-  }
-
+  const balanceSummary = await syncActiveSupplierBalances(c.env, nowMs);
   const priceSummary = await syncActiveSupplierPrices(c.env, nowMs);
-  return c.json({ ok: true, syncedBalances, failedBalances, ...priceSummary });
+  return c.json({
+    ok: true,
+    syncedBalances: balanceSummary.syncedBalances,
+    failedBalances: balanceSummary.failedBalances,
+    unsupportedBalances: balanceSummary.unsupportedBalances,
+    ...priceSummary,
+  });
 });
 
 adminSupplierRoutes.get('/catalog', async (c) => {

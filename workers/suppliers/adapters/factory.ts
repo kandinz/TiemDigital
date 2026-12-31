@@ -223,6 +223,300 @@ function pickNonEmptyString(...values: unknown[]): string | undefined {
   return undefined;
 }
 
+/** Phân tích chuỗi/số số dư NCC kèm phát hiện ký hiệu tiền tệ và dấu phân cách hàng nghìn. */
+function parseBalanceNumeric(
+  value: unknown,
+  fallbackCurrency?: string,
+): { amount: number; currencyHint: string | null } | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? { amount: value, currencyHint: null } : null;
+  }
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.replace(/\u00a0/g, ' ').trim();
+  if (!trimmed) return null;
+
+  let currencyHint: string | null = null;
+  if (/\bUSDT\b/i.test(trimmed)) {
+    currencyHint = 'USDT';
+  } else if (/\bUSD\b/i.test(trimmed) || trimmed.includes('$')) {
+    currencyHint = 'USD';
+  } else if (/\bVN[DĐ]\b/i.test(trimmed) || trimmed.includes('₫') || /\d\s*đ$/i.test(trimmed)) {
+    currencyHint = 'VND';
+  } else if (/\bIDR\b/i.test(trimmed) || /^rp\.?\s*/i.test(trimmed)) {
+    currencyHint = 'IDR';
+  }
+
+  let cleaned = trimmed
+    .replace(/\b(USDT|USD|VND|VNĐ|IDR)\b/gi, '')
+    .replace(/^rp\.?\s*/i, '')
+    .replace(/[$₫]/g, '')
+    .replace(/đ$/i, '')
+    .replace(/\s+/g, '');
+  if (!cleaned || !/^[+-]?[\d.,]+$/.test(cleaned)) {
+    return null;
+  }
+
+  const effectiveCurrency = (currencyHint ?? fallbackCurrency ?? '').toUpperCase();
+  const dotCount = (cleaned.match(/\./g) ?? []).length;
+  const commaCount = (cleaned.match(/,/g) ?? []).length;
+
+  if (dotCount > 1 && commaCount === 0) {
+    cleaned = cleaned.replace(/\./g, '');
+  } else if (dotCount === 1 && commaCount === 0) {
+    const [, frac = ''] = cleaned.split('.');
+    if (frac.length === 3 && (effectiveCurrency === 'VND' || effectiveCurrency === 'IDR')) {
+      cleaned = cleaned.replace('.', '');
+    }
+  } else if (commaCount > 0 && dotCount > 0) {
+    const lastComma = cleaned.lastIndexOf(',');
+    const lastDot = cleaned.lastIndexOf('.');
+    if (lastComma > lastDot) {
+      cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (commaCount > 0 && dotCount === 0) {
+    const parts = cleaned.split(',');
+    const lastPart = parts[parts.length - 1] ?? '';
+    if (parts.length === 2 && lastPart.length > 0 && lastPart.length <= 2) {
+      cleaned = cleaned.replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  }
+
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? { amount: num, currencyHint } : null;
+}
+
+const EXPLICIT_VND_BALANCE_KEYS = [
+  'balanceVnd',
+  'balance_vnd',
+  'vnd_balance',
+  'vndBalance',
+  'wallet_balance_vnd',
+  'walletBalanceVnd',
+];
+
+const EXPLICIT_FOREIGN_BALANCE_KEYS: ReadonlyArray<{ key: string; currency: 'USD' | 'USDT' | 'IDR' }> = [
+  { key: 'balanceUsd', currency: 'USD' },
+  { key: 'balance_usd', currency: 'USD' },
+  { key: 'usd_balance', currency: 'USD' },
+  { key: 'usdBalance', currency: 'USD' },
+  { key: 'wallet_balance_usd', currency: 'USD' },
+  { key: 'walletBalanceUsd', currency: 'USD' },
+  { key: 'balanceUsdt', currency: 'USDT' },
+  { key: 'balance_usdt', currency: 'USDT' },
+  { key: 'usdt_balance', currency: 'USDT' },
+  { key: 'usdtBalance', currency: 'USDT' },
+  { key: 'balanceIdr', currency: 'IDR' },
+  { key: 'balance_idr', currency: 'IDR' },
+  { key: 'idr_balance', currency: 'IDR' },
+  { key: 'idrBalance', currency: 'IDR' },
+];
+
+const GENERIC_BALANCE_KEYS = [
+  'available_balance',
+  'availableBalance',
+  'wallet_balance',
+  'walletBalance',
+  'current_balance',
+  'currentBalance',
+  'total_balance',
+  'totalBalance',
+  'balance',
+  'credit',
+  'credits',
+  'funds',
+  'money',
+  'sodu',
+  'so_du',
+];
+
+const SUB_OBJECT_AMOUNT_KEYS = ['available', 'amount', 'value', 'total'];
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readCurrencyField(obj: Record<string, unknown>): string | null {
+  const raw = pickNonEmptyString(
+    obj.walletCurrency,
+    obj.wallet_currency,
+    obj.currency,
+    obj.currencyCode,
+    obj.currency_code,
+    obj.unit,
+  );
+  return raw ? raw.toUpperCase() : null;
+}
+
+/** Trích xuất số dư và đơn vị tiền tệ gốc từ nhiều cấu trúc JSON trả về khác nhau của nhà cung cấp. */
+function extractBalanceFromPayload(
+  data: Record<string, unknown>,
+  defaultCurrency: string,
+  ctx: SupplierAdapterContext,
+): SupplierBalanceResult {
+  const statusStr = String(data.status ?? '').trim().toLowerCase();
+  if (
+    data.success === false ||
+    data.ok === false ||
+    statusStr === 'error' ||
+    statusStr === 'fail' ||
+    statusStr === 'failed'
+  ) {
+    return {
+      ok: false,
+      balanceVnd: 0,
+      error: pickNonEmptyString(data.error, data.message, data.msg) ?? 'Supplier rejected balance request',
+    };
+  }
+
+  const wrappers: Record<string, unknown>[] = [];
+  const pushWrapper = (obj: unknown) => {
+    if (isPlainObject(obj) && !wrappers.includes(obj)) wrappers.push(obj);
+  };
+  pushWrapper(data);
+  pushWrapper(data.data);
+  pushWrapper(data.result);
+
+  let rootCurrency: string | null = null;
+  for (const w of wrappers) {
+    const found = readCurrencyField(w);
+    if (found) {
+      rootCurrency = found;
+      break;
+    }
+  }
+
+  const seen = new Set<Record<string, unknown>>();
+  const containers: Array<{ obj: Record<string, unknown>; allowAmountKeys: boolean }> = [];
+  const addContainer = (obj: unknown, allowAmountKeys: boolean) => {
+    if (!isPlainObject(obj) || seen.has(obj)) return;
+    seen.add(obj);
+    containers.push({ obj, allowAmountKeys });
+  };
+
+  for (const w of wrappers) {
+    addContainer(w, false);
+    addContainer(w.balance, true);
+    addContainer(w.wallet, true);
+    if (Array.isArray(w.balances)) {
+      for (const entry of w.balances) addContainer(entry, true);
+    } else {
+      addContainer(w.balances, true);
+    }
+    for (const key of ['account', 'user', 'reseller', 'partner', 'profile', 'me']) {
+      const sub = w[key];
+      if (isPlainObject(sub)) {
+        addContainer(sub, false);
+        addContainer(sub.wallet, true);
+        addContainer(sub.balance, true);
+      }
+    }
+  }
+
+  let explicitVnd: number | null = null;
+  let explicitForeign: { amount: number; currency: 'USD' | 'USDT' | 'IDR' } | null = null;
+  let genericMatch: { amount: number; currency: string } | null = null;
+
+  for (const { obj, allowAmountKeys } of containers) {
+    const containerCurrency = readCurrencyField(obj);
+    const fallbackCurrency = containerCurrency ?? rootCurrency ?? defaultCurrency;
+
+    if (explicitVnd === null) {
+      for (const key of EXPLICIT_VND_BALANCE_KEYS) {
+        if (!(key in obj)) continue;
+        const parsed = parseBalanceNumeric(obj[key], 'VND');
+        if (parsed) {
+          explicitVnd = parsed.amount;
+          break;
+        }
+      }
+    }
+
+    if (!explicitForeign) {
+      for (const entry of EXPLICIT_FOREIGN_BALANCE_KEYS) {
+        if (!(entry.key in obj)) continue;
+        const parsed = parseBalanceNumeric(obj[entry.key], entry.currency);
+        if (parsed) {
+          explicitForeign = { amount: parsed.amount, currency: entry.currency };
+          break;
+        }
+      }
+    }
+
+    if (!genericMatch) {
+      for (const key of GENERIC_BALANCE_KEYS) {
+        if (!(key in obj) || isPlainObject(obj[key])) continue;
+        const parsed = parseBalanceNumeric(obj[key], fallbackCurrency);
+        if (parsed) {
+          genericMatch = {
+            amount: parsed.amount,
+            currency: (containerCurrency ?? parsed.currencyHint ?? rootCurrency ?? defaultCurrency).toUpperCase(),
+          };
+          break;
+        }
+      }
+    }
+
+    if (!genericMatch && (allowAmountKeys || containerCurrency !== null)) {
+      for (const key of SUB_OBJECT_AMOUNT_KEYS) {
+        if (!(key in obj) || isPlainObject(obj[key])) continue;
+        const parsed = parseBalanceNumeric(obj[key], fallbackCurrency);
+        if (parsed) {
+          genericMatch = {
+            amount: parsed.amount,
+            currency: (containerCurrency ?? parsed.currencyHint ?? rootCurrency ?? defaultCurrency).toUpperCase(),
+          };
+          break;
+        }
+      }
+    }
+  }
+
+  if (explicitVnd !== null && explicitForeign) {
+    return {
+      ok: true,
+      balanceVnd: Math.max(0, Math.round(explicitVnd)),
+      originalBalance: Math.max(0, explicitForeign.amount),
+      currency: explicitForeign.currency,
+    };
+  }
+  if (explicitVnd !== null) {
+    const amount = Math.max(0, Math.round(explicitVnd));
+    return { ok: true, balanceVnd: amount, originalBalance: amount, currency: 'VND' };
+  }
+  if (explicitForeign) {
+    const amount = Math.max(0, explicitForeign.amount);
+    return {
+      ok: true,
+      balanceVnd: convertToVnd(amount, explicitForeign.currency, ctx.usdVndRate, ctx.idrVndRate),
+      originalBalance: amount,
+      currency: explicitForeign.currency,
+    };
+  }
+  if (genericMatch) {
+    const amount = Math.max(0, genericMatch.amount);
+    const isVnd = genericMatch.currency === 'VND' || genericMatch.currency === 'VNĐ';
+    const normalizedCurrency = isVnd ? 'VND' : genericMatch.currency;
+    return {
+      ok: true,
+      balanceVnd: convertToVnd(amount, normalizedCurrency, ctx.usdVndRate, ctx.idrVndRate),
+      originalBalance: isVnd ? Math.round(amount) : amount,
+      currency: normalizedCurrency,
+    };
+  }
+
+  return {
+    ok: false,
+    balanceVnd: 0,
+    error: pickNonEmptyString(data.error, data.message, data.msg) ?? 'Balance field not found in supplier response',
+  };
+}
+
 function parseOrderPayload(
   data: Record<string, unknown>,
   requestedQty: number,
@@ -361,6 +655,8 @@ export function createRestSupplierAdapter(spec: RestSupplierSpec): SupplierAdapt
     adapterKey: spec.adapterKey,
     capabilityGroup: spec.capabilityGroup,
     hasHistoryApi: spec.hasHistoryApi ?? Boolean(spec.ordersListPath),
+    supportsBalance: Boolean(spec.balancePath),
+    defaultCurrency: spec.defaultCurrency,
     listCatalog,
     async quoteProduct(ctx: SupplierAdapterContext, externalProductId: string): Promise<SupplierQuoteResult> {
       try {
@@ -396,31 +692,22 @@ export function createRestSupplierAdapter(spec: RestSupplierSpec): SupplierAdapt
     },
     async getBalance(ctx: SupplierAdapterContext): Promise<SupplierBalanceResult> {
       if (!spec.balancePath) {
-        return { ok: true, balanceVnd: Number.MAX_SAFE_INTEGER };
+        return {
+          ok: true,
+          balanceVnd: Number.MAX_SAFE_INTEGER,
+          originalBalance: null,
+          currency: null,
+          unsupported: true,
+        };
       }
       try {
         const url = withQueryAuth(spec, ctx, spec.balancePath);
-        const headers = buildAuth(spec, ctx);
-        const data = await fetchSupplierJson(url, { method: spec.balanceMethod ?? 'GET', headers });
-        const nested = (data.data && typeof data.data === 'object' ? data.data : data) as Record<string, unknown>;
-        const rawBalance = Number(
-          nested.balanceVnd ??
-            nested.balance_vnd ??
-            nested.wallet_balance ??
-            nested.available_balance ??
-            nested.balance ??
-            0,
-        );
-        const currency = String(
-          nested.walletCurrency ??
-            nested.currency ??
-            data.walletCurrency ??
-            (nested.balanceVnd !== undefined || nested.balance_vnd !== undefined ? 'VND' : spec.defaultCurrency),
-        ).toUpperCase();
-        return {
-          ok: true,
-          balanceVnd: convertToVnd(rawBalance, currency, ctx.usdVndRate, ctx.idrVndRate),
-        };
+        const method = spec.balanceMethod ?? 'GET';
+        const headers = buildAuth(spec, ctx, method === 'POST');
+        const init: RequestInit =
+          method === 'POST' ? { method, headers, body: '{}' } : { method, headers };
+        const data = await fetchSupplierJson(url, init, ctx.timeoutMs ?? 10_000);
+        return extractBalanceFromPayload(data, spec.defaultCurrency, ctx);
       } catch (error) {
         return {
           ok: false,

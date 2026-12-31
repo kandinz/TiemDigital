@@ -191,12 +191,13 @@ Mọi endpoint dưới `/admin` yêu cầu quyền `admin`.
 
 | Endpoint | Việc làm |
 | --- | --- |
-| `GET /admin/suppliers` | Danh sách, tỷ lệ lỗi, chi phí bảo hành; không trả API key |
+| `GET /admin/suppliers` | Danh sách NCC kèm tỷ lệ lỗi, chi phí bảo hành, tỷ giá, số dư quy đổi/ngoại tệ gốc, lỗi đồng bộ và cờ `supportsBalance`; không trả API key |
 | `POST /admin/suppliers` | Thêm NCC |
 | `POST /admin/suppliers/bulk` | Thêm hoặc cập nhật tối đa 100 NCC theo `code` |
 | `PUT`, `DELETE /admin/suppliers/:id` | Sửa, xóa; NCC đang gắn sản phẩm hoặc đã có lịch sử mua thì không xóa được |
-| `POST /admin/suppliers/:id/sync` | Hỏi số dư tại một NCC |
-| `POST /admin/suppliers/sync-now` | Đồng bộ số dư mọi NCC và giá mọi sản phẩm |
+| `POST /admin/suppliers/:id/sync` | Hỏi số dư trực tiếp tại một NCC (giữ số dư cũ và lưu `balanceError` nếu lỗi) |
+| `POST /admin/suppliers/sync-balances` | Đồng bộ song song số dư ví cho toàn bộ NCC đang bật |
+| `POST /admin/suppliers/sync-now` | Đồng bộ song song số dư mọi NCC và giá mọi sản phẩm |
 | `GET /admin/suppliers/catalog?supplierId=` | Gộp hàng của mọi NCC đang bật, hoặc của một NCC |
 | `GET /admin/suppliers/:id/catalog` | Hàng của một NCC |
 | `GET /admin/suppliers/purchases?status=&supplierId=` | 150 lần mua gần nhất |

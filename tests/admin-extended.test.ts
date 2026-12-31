@@ -806,4 +806,137 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
       inStock: true,
     });
   });
+
+  it('syncs supplier balances in parallel, preserves old balance on error, and excludes unsynced/unsupported from dashboard low-balance alerts', async () => {
+    const encKey = await encryptSecret('dummy-key', ctx.env.DELIVERY_KEY);
+    await ctx.env.DB.prepare(
+      `UPDATE suppliers SET api_key_encrypted = ?1, balance_vnd = 0, last_synced_at = NULL, is_active = 0`,
+    )
+      .bind(encKey)
+      .run();
+
+    await ctx.env.DB.prepare(
+      `UPDATE suppliers SET is_active = 1, base_url = 'https://vnd.sup.test', balance_vnd = 0, low_balance_threshold_vnd = 200000, last_synced_at = NULL WHERE code = 'aitools'`,
+    ).run();
+    await ctx.env.DB.prepare(
+      `UPDATE suppliers SET is_active = 1, base_url = 'https://usd.sup.test', balance_vnd = 0, low_balance_threshold_vnd = 200000, last_synced_at = NULL WHERE code = 'bite'`,
+    ).run();
+    await ctx.env.DB.prepare(
+      `UPDATE suppliers SET is_active = 1, base_url = 'https://fail.sup.test', balance_vnd = 0, low_balance_threshold_vnd = 200000, last_synced_at = NULL WHERE code = 'storebat'`,
+    ).run();
+    await ctx.env.DB.prepare(
+      `UPDATE suppliers SET is_active = 1, base_url = 'https://cdm.sup.test', balance_vnd = 0, low_balance_threshold_vnd = 200000, last_synced_at = NULL WHERE code = 'chodaumoi'`,
+    ).run();
+
+    const dashBefore = (await (await admin.send('/api/admin/dashboard?period=week')).json()) as {
+      summary: { totalSupplierBalanceVnd: number; lowBalanceSuppliers: number };
+    };
+    expect(dashBefore.summary.totalSupplierBalanceVnd).toBe(0);
+    expect(dashBefore.summary.lowBalanceSuppliers).toBe(0);
+
+    let failMode = false;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith('http://hub.test') || url.includes('/id/')) {
+        return hub.fetch(input as RequestInfo | URL, init);
+      }
+      if (url.includes('vnd.sup.test')) {
+        return Response.json({ balance_vnd: 120_000 });
+      }
+      if (url.includes('usd.sup.test')) {
+        return Response.json({ data: { balance: '$10.00' } });
+      }
+      if (url.includes('fail.sup.test')) {
+        if (failMode) {
+          return Response.json({ message: 'gateway down' }, { status: 502 });
+        }
+        return Response.json({ balance: 20, currency: 'USD' });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch;
+
+    const firstSync = await admin.sendJson('POST', '/api/admin/suppliers/sync-balances', {});
+    expect(firstSync.status).toBe(200);
+    const firstJson = (await firstSync.json()) as {
+      syncedBalances: number;
+      failedBalances: number;
+      unsupportedBalances: number;
+    };
+    expect(firstJson).toMatchObject({
+      syncedBalances: 3,
+      failedBalances: 0,
+      unsupportedBalances: 1,
+    });
+
+    failMode = true;
+    const secondSync = await admin.sendJson('POST', '/api/admin/suppliers/sync-balances', {});
+    expect(secondSync.status).toBe(200);
+    const secondJson = (await secondSync.json()) as {
+      syncedBalances: number;
+      failedBalances: number;
+      unsupportedBalances: number;
+    };
+    expect(secondJson).toMatchObject({
+      syncedBalances: 2,
+      failedBalances: 1,
+      unsupportedBalances: 1,
+    });
+
+    const listJson = (await (await admin.send('/api/admin/suppliers')).json()) as {
+      usdVndRate: number;
+      idrVndRate: number;
+      suppliers: Array<{
+        id: string;
+        code: string;
+        balanceVnd: number;
+        balanceOriginal: number | null;
+        balanceCurrency: string | null;
+        balanceError: string | null;
+        supportsBalance: boolean;
+      }>;
+    };
+    expect(listJson.usdVndRate).toBe(25_500);
+    expect(listJson.idrVndRate).toBe(1.65);
+
+    const aitools = listJson.suppliers.find((s) => s.code === 'aitools')!;
+    const bite = listJson.suppliers.find((s) => s.code === 'bite')!;
+    const storebat = listJson.suppliers.find((s) => s.code === 'storebat')!;
+    const chodaumoi = listJson.suppliers.find((s) => s.code === 'chodaumoi')!;
+
+    expect(aitools).toMatchObject({
+      balanceVnd: 120_000,
+      balanceOriginal: 120_000,
+      balanceCurrency: 'VND',
+      balanceError: null,
+      supportsBalance: true,
+    });
+    expect(bite).toMatchObject({
+      balanceVnd: 255_000,
+      balanceOriginal: 10,
+      balanceCurrency: 'USD',
+      balanceError: null,
+      supportsBalance: true,
+    });
+    expect(storebat.balanceVnd).toBe(510_000);
+    expect(storebat.balanceOriginal).toBe(20);
+    expect(storebat.balanceCurrency).toBe('USD');
+    expect(storebat.balanceError).toContain('HTTP 502');
+    expect(chodaumoi).toMatchObject({
+      balanceVnd: 0,
+      balanceOriginal: null,
+      balanceCurrency: null,
+      balanceError: null,
+      supportsBalance: false,
+    });
+
+    const singleRes = await admin.sendJson('POST', `/api/admin/suppliers/${chodaumoi.id}/sync`, {});
+    expect(singleRes.status).toBe(200);
+    expect(await singleRes.json()).toMatchObject({ ok: true, unsupported: true });
+
+    const dashAfter = (await (await admin.send('/api/admin/dashboard?period=week')).json()) as {
+      summary: { totalSupplierBalanceVnd: number; lowBalanceSuppliers: number };
+    };
+    expect(dashAfter.summary.totalSupplierBalanceVnd).toBe(120_000 + 255_000 + 510_000);
+    expect(dashAfter.summary.lowBalanceSuppliers).toBe(1);
+  });
 });

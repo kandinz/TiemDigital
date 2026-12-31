@@ -2,7 +2,11 @@ import type { Env } from './types.ts';
 import { sendAdminTelegramAlert } from './services/notifications.ts';
 import { fulfillPaidOrders } from './services/orders.ts';
 import { expireOverduePaymentIntents } from './services/payments.ts';
-import { pollPendingSupplierPurchases, syncActiveSupplierPrices } from './services/suppliers.ts';
+import {
+  pollPendingSupplierPurchases,
+  syncActiveSupplierBalances,
+  syncActiveSupplierPrices,
+} from './services/suppliers.ts';
 import { deleteExpiredSessions } from './services/users.ts';
 import { reconcileWallets } from './services/wallet.ts';
 
@@ -32,7 +36,14 @@ export async function handleScheduledCron(env: Env, cronExpr: string, scheduledM
     if (scheduled.getUTCHours() === DAILY_JOB_UTC_HOUR && scheduled.getUTCMinutes() === 0) {
       await runDailyJobs(env, scheduledMs);
     }
-    await syncActiveSupplierPrices(env);
+    try {
+      await syncActiveSupplierBalances(env, scheduledMs);
+    } catch (error) {
+      console.error('Scheduled supplier balance sync failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    await syncActiveSupplierPrices(env, scheduledMs);
     return;
   }
 

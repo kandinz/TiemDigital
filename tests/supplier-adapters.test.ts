@@ -208,4 +208,122 @@ describe('21 Built-in Supplier Adapters & Deterministic purchaseKey', () => {
     expect(updatedOrder?.status).toBe('delivered');
     expect(updatedOrder?.cost_total_vnd).toBe(40_000);
   });
+
+  it('parses supplier wallet balances across nested shapes, formatted currencies, dual fields, and edge cases', async () => {
+    registerBuiltinAdapters();
+
+    const mockJson = (payload: unknown) => {
+      globalThis.fetch = vi.fn(async () =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ) as typeof fetch;
+    };
+
+    const rateCtx = { baseUrl: 'https://sup.test', apiKey: 'k', usdVndRate: 25_000, idrVndRate: 2 };
+
+    mockJson({ balanceVnd: 250000 });
+    expect(await getSupplierAdapter('aitools')!.getBalance(rateCtx)).toEqual({
+      ok: true,
+      balanceVnd: 250_000,
+      originalBalance: 250_000,
+      currency: 'VND',
+    });
+
+    mockJson({ data: { user: { balance: '$12.50' } } });
+    expect(await getSupplierAdapter('bite')!.getBalance(rateCtx)).toEqual({
+      ok: true,
+      balanceVnd: 312_500,
+      originalBalance: 12.5,
+      currency: 'USD',
+    });
+
+    mockJson({ data: { wallet: { available: '1,250.50' }, currency: 'USD' } });
+    expect(await getSupplierAdapter('storebat')!.getBalance(rateCtx)).toEqual({
+      ok: true,
+      balanceVnd: 31_262_500,
+      originalBalance: 1250.5,
+      currency: 'USD',
+    });
+
+    mockJson({ balance: { amount: '500.000₫' } });
+    expect(await getSupplierAdapter('aitools')!.getBalance(rateCtx)).toEqual({
+      ok: true,
+      balanceVnd: 500_000,
+      originalBalance: 500_000,
+      currency: 'VND',
+    });
+
+    mockJson({ balance: 'Rp 150.000' });
+    expect(await getSupplierAdapter('prastyaneki')!.getBalance(rateCtx)).toEqual({
+      ok: true,
+      balanceVnd: 300_000,
+      originalBalance: 150_000,
+      currency: 'IDR',
+    });
+
+    mockJson({ wallet: { available: '25.75 USDT' } });
+    expect(await getSupplierAdapter('prodseller')!.getBalance(rateCtx)).toEqual({
+      ok: true,
+      balanceVnd: 643_750,
+      originalBalance: 25.75,
+      currency: 'USDT',
+    });
+
+    mockJson({ balance: 0, currency: 'USD' });
+    expect(await getSupplierAdapter('bite')!.getBalance(rateCtx)).toEqual({
+      ok: true,
+      balanceVnd: 0,
+      originalBalance: 0,
+      currency: 'USD',
+    });
+
+    mockJson({ balance_vnd: 500000, balance_usd: 20 });
+    expect(await getSupplierAdapter('aitools')!.getBalance(rateCtx)).toEqual({
+      ok: true,
+      balanceVnd: 500_000,
+      originalBalance: 20,
+      currency: 'USD',
+    });
+
+    mockJson({ success: false, message: 'Invalid API key' });
+    expect(await getSupplierAdapter('aitools')!.getBalance(rateCtx)).toEqual({
+      ok: false,
+      balanceVnd: 0,
+      error: 'Invalid API key',
+    });
+
+    mockJson({ data: { username: 'shop' } });
+    const missing = await getSupplierAdapter('aitools')!.getBalance(rateCtx);
+    expect(missing.ok).toBe(false);
+    expect(missing.error).toContain('Balance field not found');
+
+    expect(await getSupplierAdapter('chodaumoi')!.getBalance(rateCtx)).toEqual({
+      ok: true,
+      balanceVnd: Number.MAX_SAFE_INTEGER,
+      originalBalance: null,
+      currency: null,
+      unsupported: true,
+    });
+
+    let capturedInit: RequestInit | undefined;
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      capturedInit = init;
+      return new Response(JSON.stringify({ balance: 120000 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const hyleBal = await getSupplierAdapter('hylehubstore')!.getBalance(rateCtx);
+    expect(hyleBal).toEqual({
+      ok: true,
+      balanceVnd: 120_000,
+      originalBalance: 120_000,
+      currency: 'VND',
+    });
+    expect(capturedInit?.method).toBe('POST');
+    expect(capturedInit?.body).toBe('{}');
+    expect(new Headers(capturedInit?.headers).get('Content-Type')).toBe('application/json');
+  });
 });

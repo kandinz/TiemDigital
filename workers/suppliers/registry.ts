@@ -14,6 +14,9 @@ export interface SupplierQuoteResult {
 export interface SupplierBalanceResult {
   ok: boolean;
   balanceVnd: number;
+  originalBalance?: number | null;
+  currency?: string | null;
+  unsupported?: boolean;
   error?: string;
 }
 
@@ -67,6 +70,8 @@ export interface SupplierAdapter {
   readonly adapterKey: string;
   readonly capabilityGroup: SupplierCapabilityGroup;
   readonly hasHistoryApi?: boolean;
+  readonly supportsBalance?: boolean;
+  readonly defaultCurrency?: string;
   listCatalog?(ctx: SupplierAdapterContext): Promise<SupplierCatalogItem[]>;
   quoteProduct(
     ctx: SupplierAdapterContext,
@@ -117,9 +122,13 @@ export function clearSupplierAdapters(): void {
 export function listRegisteredAdapters(): Array<{
   adapterKey: string;
   capabilityGroup: SupplierCapabilityGroup;
+  supportsBalance: boolean;
+  defaultCurrency: string;
 }> {
   return Array.from(adapters.values()).map((adapter) => ({
     adapterKey: adapter.adapterKey,
     capabilityGroup: adapter.capabilityGroup,
+    supportsBalance: adapter.supportsBalance !== false,
+    defaultCurrency: adapter.defaultCurrency ?? 'VND',
   }));
 }

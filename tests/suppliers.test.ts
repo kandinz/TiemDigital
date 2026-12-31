@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createTestContext } from './helpers/testEnv.ts';
 import { registerBuiltinAdapters } from '../workers/suppliers/adapters/builtin.ts';
 import { getSupplierAdapter, registerSupplierAdapter } from '../workers/suppliers/registry.ts';
+import { handleScheduledCron } from '../workers/cron.ts';
 import { createOrder } from '../workers/services/orders.ts';
 import {
   AUTO_SUPPLIER_OOS_REASON,
@@ -485,5 +486,49 @@ describe('Multi-Supplier Orchestration & No-Auto-Refund Policy', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('syncs active supplier balances during the 15-minute scheduled cron', async () => {
+    const ctx = createTestContext();
+    await ctx.seedSupplier({ id: 'sup_cron_bal', code: 'cronbal', adapterKey: 'mock_cron_bal' });
+    await ctx.env.DB.prepare(
+      `UPDATE suppliers SET balance_vnd = 0, last_synced_at = NULL WHERE id = 'sup_cron_bal'`,
+    ).run();
+
+    registerSupplierAdapter({
+      adapterKey: 'mock_cron_bal',
+      capabilityGroup: 'key_and_lookup',
+      async quoteProduct() {
+        return { available: false, costVnd: 0, stockCount: 0, currency: 'USD' };
+      },
+      async getBalance() {
+        return { ok: true, balanceVnd: 382_500, originalBalance: 15, currency: 'USD' };
+      },
+      async createOrder() {
+        return { outcome: 'failed', error: 'unused' };
+      },
+    });
+
+    const scheduledMs = Date.UTC(2026, 11, 31, 10, 15, 0);
+    await handleScheduledCron(ctx.env, '*/15 * * * *', scheduledMs);
+
+    const row = await ctx.env.DB.prepare(
+      'SELECT balance_vnd, balance_original, balance_currency, balance_error, last_synced_at FROM suppliers WHERE id = ?1',
+    )
+      .bind('sup_cron_bal')
+      .first<{
+        balance_vnd: number;
+        balance_original: number;
+        balance_currency: string;
+        balance_error: string | null;
+        last_synced_at: number;
+      }>();
+    expect(row).toEqual({
+      balance_vnd: 382_500,
+      balance_original: 15,
+      balance_currency: 'USD',
+      balance_error: null,
+      last_synced_at: scheduledMs,
+    });
   });
 });

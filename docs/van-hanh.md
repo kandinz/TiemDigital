@@ -108,6 +108,7 @@ Pages thường xong trước Worker, nên có vài phút giao diện mới gọ
 | `workers/db/connect-hub.sql` | Database tạo trước khi nối hub (trước commit `b6bc218`) |
 | `workers/db/migrations/2026-12-30-logos-variants.sql` | Thêm logo và biến thể sản phẩm |
 | `workers/db/migrations/2026-12-30-offer-metadata.sql` | Thêm tên và giá gốc ở NCC |
+| `workers/db/migrations/2026-12-31-supplier-balance-meta.sql` | Thêm số dư gốc, tiền tệ gốc và lỗi đồng bộ số dư NCC |
 
 - Mỗi file chỉ chạy **một lần**. Không có bảng ghi lại file nào đã chạy; chạy lại sẽ báo `duplicate column name`.
 - Ba cột `bot_url`, `badge_color`, `sort_order` của bảng `suppliers` không có file riêng. Database tạo trước commit `853943a` phải thêm tay theo `schema.sql`.
@@ -136,7 +137,7 @@ Khi thêm thay đổi mới: sửa `schema.sql`, tạo file `workers/db/migratio
 | Lịch | Việc làm |
 | --- | --- |
 | Mỗi phút | Giao tối đa 10 đơn vừa nhận chuyển khoản; đóng phiếu quá hạn; hỏi lại tối đa 30 lần mua NCC đang chờ |
-| Mỗi 15 phút | Đồng bộ giá vốn và tồn kho NCC cho sản phẩm đang bán hoặc hết hàng |
+| Mỗi 15 phút | Đồng bộ song song số dư ví NCC cùng giá vốn và tồn kho cho sản phẩm đang bán hoặc hết hàng |
 | 02:00 UTC (09:00 giờ Việt Nam) | Đối soát ví với sổ cái, xóa phiên đăng nhập hết hạn |
 
 Việc hằng ngày đi nhờ lịch 15 phút, vì gói Cloudflare miễn phí chỉ có 5 lịch cho cả tài khoản.

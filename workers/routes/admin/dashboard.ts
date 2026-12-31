@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../../types.ts';
+import { listRegisteredAdapters } from '../../suppliers/registry.ts';
 
 export const adminDashboardRoutes = new Hono<AppEnv>();
 
@@ -140,6 +141,25 @@ adminDashboardRoutes.get('/', async (c) => {
     Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()) - VN_OFFSET_MS;
   const seriesStartMs = todayStartMs - 13 * DAY_MS;
 
+  const unsupportedKeys = listRegisteredAdapters()
+    .filter((a) => !a.supportsBalance)
+    .map((a) => a.adapterKey);
+  const supportedBalanceExpr =
+    unsupportedKeys.length > 0
+      ? `adapter_key NOT IN (${unsupportedKeys.map((_, idx) => `?${idx + 1}`).join(', ')})`
+      : '1 = 1';
+  const supplierStatsStmt = db.prepare(
+    `SELECT COUNT(*) AS total,
+            SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active,
+            SUM(CASE WHEN api_key_encrypted IS NOT NULL THEN 1 ELSE 0 END) AS configured,
+            SUM(CASE WHEN is_active = 1 AND api_key_encrypted IS NULL THEN 1 ELSE 0 END) AS missing_key,
+            COALESCE(SUM(CASE WHEN is_active = 1 AND last_synced_at IS NOT NULL AND ${supportedBalanceExpr} THEN balance_vnd ELSE 0 END), 0) AS total_balance,
+            SUM(CASE WHEN is_active = 1 AND api_key_encrypted IS NOT NULL AND last_synced_at IS NOT NULL AND ${supportedBalanceExpr} AND balance_vnd < low_balance_threshold_vnd THEN 1 ELSE 0 END) AS low_balance
+     FROM suppliers`,
+  );
+  const supplierStatsQuery =
+    unsupportedKeys.length > 0 ? supplierStatsStmt.bind(...unsupportedKeys) : supplierStatsStmt;
+
   const [
     sales,
     tickets,
@@ -234,24 +254,14 @@ adminDashboardRoutes.get('/', async (c) => {
          )`,
       )
       .first<{ cnt: number }>(),
-    db
-      .prepare(
-        `SELECT COUNT(*) AS total,
-                SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active,
-                SUM(CASE WHEN api_key_encrypted IS NOT NULL THEN 1 ELSE 0 END) AS configured,
-                SUM(CASE WHEN is_active = 1 AND api_key_encrypted IS NULL THEN 1 ELSE 0 END) AS missing_key,
-                COALESCE(SUM(CASE WHEN is_active = 1 THEN balance_vnd ELSE 0 END), 0) AS total_balance,
-                SUM(CASE WHEN is_active = 1 AND api_key_encrypted IS NOT NULL AND balance_vnd < low_balance_threshold_vnd THEN 1 ELSE 0 END) AS low_balance
-         FROM suppliers`,
-      )
-      .first<{
-        total: number;
-        active: number;
-        configured: number;
-        missing_key: number;
-        total_balance: number;
-        low_balance: number;
-      }>(),
+    supplierStatsQuery.first<{
+      total: number;
+      active: number;
+      configured: number;
+      missing_key: number;
+      total_balance: number;
+      low_balance: number;
+    }>(),
     db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM orders WHERE payment_status = 'paid' AND status IN ('preparing', 'partial')`,

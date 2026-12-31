@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -17,6 +17,7 @@ import { apiRequest } from '../../lib/api.ts';
 import {
   SUPPLIER_BADGE_DOT_CLASSES,
   SUPPLIER_CAPABILITY_LABELS,
+  formatOriginalBalance,
   formatOriginalPrice,
   formatRelativeTime,
   formatVnd,
@@ -49,6 +50,11 @@ interface SupplierRow {
   badgeColor: string | null;
   sortOrder: number;
   balanceVnd: number;
+  balanceOriginal?: number | null;
+  balanceCurrency?: string | null;
+  balanceError?: string | null;
+  supportsBalance?: boolean;
+  defaultCurrency?: string;
   lowBalanceThresholdVnd: number;
   retryOnTimeout: boolean;
   isActive: boolean;
@@ -62,6 +68,8 @@ interface SupplierRow {
 interface AdapterMeta {
   adapterKey: string;
   capabilityGroup: string;
+  supportsBalance?: boolean;
+  defaultCurrency?: string;
 }
 
 interface CatalogItem {
@@ -112,8 +120,12 @@ export function AdminSuppliers() {
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
   const [keyFilter, setKeyFilter] = useState('');
+  const [balanceFilter, setBalanceFilter] = useState('');
+  const [rates, setRates] = useState<{ usdVndRate: number; idrVndRate: number } | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
+  const [syncingBalances, setSyncingBalances] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
+  const autoSyncedRef = useRef(false);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<SupplierRow | null>(null);
@@ -126,29 +138,85 @@ export function AdminSuppliers() {
 
   const [deleteTarget, setDeleteTarget] = useState<SupplierRow | null>(null);
   const [catalogView, setCatalogView] = useState<{
+    supplierId: string;
     supplierName: string;
     items: CatalogItem[];
   } | null>(null);
   const [catalogSearch, setCatalogSearch] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<SupplierRow[]> => {
     setError(null);
     try {
-      const res = await apiRequest<{ suppliers: SupplierRow[]; registeredAdapters: AdapterMeta[] }>(
-        '/api/admin/suppliers',
-      );
+      const res = await apiRequest<{
+        usdVndRate?: number;
+        idrVndRate?: number;
+        suppliers: SupplierRow[];
+        registeredAdapters: AdapterMeta[];
+      }>('/api/admin/suppliers');
       setSuppliers(res.suppliers);
       setAdapters(res.registeredAdapters);
+      if (res.usdVndRate && res.idrVndRate) {
+        setRates({ usdVndRate: res.usdVndRate, idrVndRate: res.idrVndRate });
+      }
+      return res.suppliers;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không tải được danh sách nhà cung cấp');
+      return [];
     } finally {
       setLoading(false);
     }
   }, []);
 
+  const handleSyncBalances = useCallback(
+    async (silent = false) => {
+      setSyncingBalances(true);
+      try {
+        const res = await apiRequest<{
+          syncedBalances: number;
+          failedBalances: number;
+          unsupportedBalances: number;
+        }>('/api/admin/suppliers/sync-balances', { method: 'POST' });
+        if (!silent) {
+          const parts = [`Đã cập nhật số dư ${res.syncedBalances} NCC`];
+          if (res.failedBalances > 0) parts.push(`${res.failedBalances} lỗi`);
+          if (res.unsupportedBalances > 0) parts.push(`${res.unsupportedBalances} không hỗ trợ`);
+          showToast(`${parts.join(' · ')}.`);
+        }
+        await load();
+        await refreshBadges();
+      } catch (err) {
+        if (!silent) {
+          showError(err);
+        }
+      } finally {
+        setSyncingBalances(false);
+      }
+    },
+    [load, refreshBadges],
+  );
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    void (async () => {
+      const list = await load();
+      if (!active || autoSyncedRef.current || list.length === 0) return;
+      const nowMs = Date.now();
+      const needsSync = list.some(
+        (s) =>
+          s.isActive &&
+          s.hasApiKey &&
+          s.supportsBalance !== false &&
+          (s.lastSyncedAt === null || nowMs - s.lastSyncedAt > 5 * 60 * 1000),
+      );
+      if (needsSync) {
+        autoSyncedRef.current = true;
+        void handleSyncBalances(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [load, handleSyncBalances]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -156,20 +224,37 @@ export function AdminSuppliers() {
       if (groupFilter && s.capabilityGroup !== groupFilter) return false;
       if (keyFilter === 'configured' && !s.hasApiKey) return false;
       if (keyFilter === 'missing' && s.hasApiKey) return false;
+      if (balanceFilter === 'positive') {
+        if (s.supportsBalance === false || s.lastSyncedAt === null || s.balanceVnd <= 0) return false;
+      } else if (balanceFilter === 'low') {
+        const isLow =
+          s.supportsBalance !== false &&
+          s.isActive &&
+          s.hasApiKey &&
+          s.lastSyncedAt !== null &&
+          s.balanceVnd < s.lowBalanceThresholdVnd;
+        if (!isLow) return false;
+      } else if (balanceFilter === 'error') {
+        if (!s.balanceError) return false;
+      } else if (balanceFilter === 'unsynced') {
+        if (s.supportsBalance === false || s.lastSyncedAt !== null) return false;
+      } else if (balanceFilter === 'unsupported') {
+        if (s.supportsBalance !== false) return false;
+      }
       if (q) {
         const hay = `${s.name} ${s.code} ${s.adapterKey} ${s.botUrl ?? ''} ${s.baseUrl}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [suppliers, search, groupFilter, keyFilter]);
+  }, [suppliers, search, groupFilter, keyFilter, balanceFilter]);
 
   const sorted = useTableSort(filtered, [
     (s) => s.sortOrder,
     (s) => s.name,
-    (s) => s.capabilityGroup,
+    (s) => (s.supportsBalance !== false && s.lastSyncedAt !== null ? s.balanceVnd : null),
     (s) => Number(s.hasApiKey),
-    (s) => s.balanceVnd,
+    (s) => s.capabilityGroup,
     (s) => s.defectRatePct,
     (s) => s.lastSyncedAt,
     (s) => Number(s.isActive),
@@ -179,10 +264,23 @@ export function AdminSuppliers() {
   const stats = useMemo(() => {
     const active = suppliers.filter((s) => s.isActive).length;
     const configured = suppliers.filter((s) => s.hasApiKey).length;
-    const totalBalance = suppliers
-      .filter((s) => s.isActive)
-      .reduce((sum, s) => sum + Number(s.balanceVnd || 0), 0);
-    return { total: suppliers.length, active, configured, totalBalance };
+    const activeSupported = suppliers.filter((s) => s.isActive && s.supportsBalance !== false);
+    const syncedRows = activeSupported.filter((s) => s.lastSyncedAt !== null);
+    const totalBalance = syncedRows.reduce((sum, s) => sum + Number(s.balanceVnd || 0), 0);
+    const lowBalanceCount = syncedRows.filter(
+      (s) => s.hasApiKey && s.balanceVnd < s.lowBalanceThresholdVnd,
+    ).length;
+    const errorCount = activeSupported.filter((s) => Boolean(s.balanceError)).length;
+    return {
+      total: suppliers.length,
+      active,
+      configured,
+      totalBalance,
+      supportedCount: activeSupported.length,
+      syncedCount: syncedRows.length,
+      lowBalanceCount,
+      errorCount,
+    };
   }, [suppliers]);
 
   const openCreate = () => {
@@ -295,12 +393,24 @@ export function AdminSuppliers() {
   const handleSyncOne = async (s: SupplierRow) => {
     setSyncingId(s.id);
     try {
-      const res = await apiRequest<{ ok: boolean; balanceVnd: number; error?: string; note?: string }>(
-        `/api/admin/suppliers/${s.id}/sync`,
-        { method: 'POST' },
-      );
+      const res = await apiRequest<{
+        ok: boolean;
+        unsupported?: boolean;
+        balanceVnd: number;
+        balanceOriginal?: number | null;
+        balanceCurrency?: string | null;
+        error?: string;
+        note?: string;
+      }>(`/api/admin/suppliers/${s.id}/sync`, { method: 'POST' });
       if (res.ok) {
-        showToast(res.note ? `${s.name}: đã kiểm tra kết nối.` : `${s.name}: số dư ${formatVnd(res.balanceVnd)}.`);
+        if (res.unsupported || res.note) {
+          showToast(`${s.name}: NCC không hỗ trợ API xem số dư.`);
+        } else {
+          const orig = formatOriginalBalance(res.balanceOriginal, res.balanceCurrency);
+          showToast(
+            `${s.name}: số dư ${formatVnd(res.balanceVnd)}${orig ? ` (${orig})` : ''}.`,
+          );
+        }
       } else {
         showError(new Error(`${s.name}: ${res.error ?? 'Đồng bộ thất bại'}`));
       }
@@ -319,7 +429,7 @@ export function AdminSuppliers() {
         `/api/admin/suppliers/${s.id}/catalog`,
       );
       setCatalogSearch('');
-      setCatalogView({ supplierName: res.supplier.name, items: res.items });
+      setCatalogView({ supplierId: s.id, supplierName: res.supplier.name, items: res.items });
     } catch (err) {
       showError(err, 'Không tải được danh mục NCC');
     }
@@ -377,16 +487,118 @@ export function AdminSuppliers() {
     );
   }, [catalogView, catalogSearch]);
 
+  const liveEditing = editing ? (suppliers.find((item) => item.id === editing.id) ?? editing) : null;
+  const liveCatalogSupplier = catalogView
+    ? (suppliers.find((item) => item.id === catalogView.supplierId) ?? null)
+    : null;
+
+  const balanceStatSub = useMemo(() => {
+    if (syncingBalances) return 'Đang cập nhật số dư từ NCC...';
+    const parts = [`Đã đồng bộ ${stats.syncedCount}/${stats.supportedCount} NCC`];
+    if (stats.lowBalanceCount > 0) parts.push(`${stats.lowBalanceCount} sắp hết`);
+    if (stats.errorCount > 0) parts.push(`${stats.errorCount} lỗi`);
+    return parts.join(' · ');
+  }, [syncingBalances, stats]);
+
+  const renderBalanceSummary = (s: SupplierRow) => {
+    if (s.supportsBalance === false) {
+      return (
+        <span
+          title="NCC không cung cấp API xem số dư"
+          className="inline-flex items-center rounded-full border border-zinc-300/80 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+        >
+          Không hỗ trợ
+        </span>
+      );
+    }
+    if (syncingId === s.id || (syncingBalances && s.isActive && s.lastSyncedAt === null)) {
+      return <span className="text-[11px] text-zinc-500 dark:text-zinc-400">Đang tải...</span>;
+    }
+    if (s.lastSyncedAt === null) {
+      if (s.balanceError) {
+        return (
+          <div className="space-y-0.5">
+            <div className="font-semibold text-red-600 dark:text-red-400">Lỗi đồng bộ</div>
+            <div
+              title={s.balanceError}
+              className="max-w-[170px] truncate text-[11px] text-red-500/90 dark:text-red-400/90"
+            >
+              {s.balanceError}
+            </div>
+          </div>
+        );
+      }
+      return (
+        <div className="space-y-0.5">
+          <div className="font-medium text-zinc-500 dark:text-zinc-400">Chưa đồng bộ</div>
+          <div className="text-[11px] text-zinc-400">
+            Ngưỡng: {formatVnd(s.lowBalanceThresholdVnd)}
+          </div>
+        </div>
+      );
+    }
+    const lowBal = s.isActive && s.hasApiKey && s.balanceVnd < s.lowBalanceThresholdVnd;
+    const origLabel = formatOriginalBalance(s.balanceOriginal, s.balanceCurrency);
+    return (
+      <div className="space-y-0.5">
+        <div className="inline-flex items-center justify-end gap-1.5">
+          {lowBal && (
+            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300">
+              Sắp hết
+            </span>
+          )}
+          <span
+            className={`font-semibold ${
+              lowBal
+                ? 'text-amber-600 dark:text-amber-300'
+                : s.balanceVnd > 0
+                  ? 'text-emerald-700 dark:text-emerald-300'
+                  : 'text-zinc-950 dark:text-zinc-100'
+            }`}
+          >
+            {formatVnd(s.balanceVnd)}
+          </span>
+        </div>
+        {origLabel && (
+          <div className="text-[11px] font-medium text-sky-700 dark:text-sky-300">{origLabel}</div>
+        )}
+        {s.balanceError ? (
+          <div
+            title={s.balanceError}
+            className="max-w-[170px] truncate text-[11px] text-amber-600 dark:text-amber-400"
+          >
+            Lỗi: {s.balanceError}
+          </div>
+        ) : (
+          <div className="text-[11px] text-zinc-400">
+            Ngưỡng: {formatVnd(s.lowBalanceThresholdVnd)}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <>
       <PageHeader
         title="Nhà cung cấp"
-        description={`Đã nạp ${adapters.length} adapter chuẩn hóa từ hệ thống GumTool MMO. API key được mã hóa AES-256-GCM.`}
+        description={`Đã nạp ${adapters.length} adapter chuẩn hóa từ hệ thống GumTool MMO. API key được mã hóa AES-256-GCM.${
+          rates ? ` Tỷ giá: 1 USD ≈ ${formatVnd(rates.usdVndRate)}.` : ''
+        }`}
       >
         <button
           type="button"
+          onClick={() => void handleSyncBalances(false)}
+          disabled={syncingBalances || syncingAll}
+          className={ROW_BUTTON_CLASS}
+        >
+          <Wallet className={`h-3.5 w-3.5 ${syncingBalances ? 'motion-safe:animate-pulse' : ''}`} />
+          Cập nhật số dư
+        </button>
+        <button
+          type="button"
           onClick={() => void handleSyncAll()}
-          disabled={syncingAll}
+          disabled={syncingAll || syncingBalances}
           className={ROW_BUTTON_CLASS}
         >
           <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'motion-safe:animate-spin' : ''}`} />
@@ -422,17 +634,30 @@ export function AdminSuppliers() {
         <StatCard
           label="Tổng số dư ví NCC"
           value={formatVnd(stats.totalBalance)}
+          sub={balanceStatSub}
           icon={Wallet}
-          tone="active"
+          tone={stats.lowBalanceCount > 0 ? 'warning' : 'active'}
         />
       </div>
 
-      <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <ListSearchInput
           value={search}
           onChange={setSearch}
           placeholder="Tìm tên, mã, adapter, bot Telegram..."
         />
+        <select
+          value={balanceFilter}
+          onChange={(e) => setBalanceFilter(e.target.value)}
+          className="input-field w-full sm:w-48"
+        >
+          <option value="">Mọi trạng thái số dư</option>
+          <option value="positive">Có số dư (&gt; 0₫)</option>
+          <option value="low">Sắp hết số dư</option>
+          <option value="error">Lỗi đồng bộ</option>
+          <option value="unsynced">Chưa đồng bộ</option>
+          <option value="unsupported">Không hỗ trợ xem số dư</option>
+        </select>
         <select
           value={groupFilter}
           onChange={(e) => setGroupFilter(e.target.value)}
@@ -471,9 +696,9 @@ export function AdminSuppliers() {
           columns={[
             { label: '#' },
             { label: 'Nhà cung cấp' },
-            { label: 'Adapter & Chống trùng' },
+            { label: 'Số dư NCC', numeric: true },
             { label: 'API Key' },
-            { label: 'Số dư ví', numeric: true },
+            { label: 'Adapter & Chống trùng' },
             { label: 'Tỷ lệ lỗi / BH', numeric: true },
             { label: 'Đồng bộ cuối' },
             { label: 'Bật' },
@@ -482,7 +707,6 @@ export function AdminSuppliers() {
         >
           {sorted.rows.map((s) => {
             const tgUrl = toTelegramUrl(s.botUrl);
-            const lowBal = s.isActive && s.hasApiKey && s.balanceVnd < s.lowBalanceThresholdVnd;
             const dotClass = SUPPLIER_BADGE_DOT_CLASSES[s.badgeColor ?? ''] ?? 'bg-cyan-500';
             return (
               <tr key={s.id}>
@@ -507,13 +731,8 @@ export function AdminSuppliers() {
                     )}
                   </div>
                 </td>
-                <td className="py-3.5 pr-4 text-xs">
-                  <div className="font-mono-num font-medium text-zinc-800 dark:text-zinc-200">
-                    {s.adapterKey}
-                  </div>
-                  <div className="text-zinc-500 dark:text-zinc-400">
-                    {SUPPLIER_CAPABILITY_LABELS[s.capabilityGroup] ?? s.capabilityGroup}
-                  </div>
+                <td className="font-mono-num py-3.5 pr-4 text-right text-xs">
+                  {renderBalanceSummary(s)}
                 </td>
                 <td className="py-3.5 pr-4 text-xs">
                   <span
@@ -527,16 +746,12 @@ export function AdminSuppliers() {
                     {s.hasApiKey ? 'Đã mã hóa' : 'Chưa có'}
                   </span>
                 </td>
-                <td className="font-mono-num py-3.5 pr-4 text-right text-xs">
-                  <div
-                    className={`font-semibold ${
-                      lowBal ? 'text-amber-600 dark:text-amber-300' : 'text-zinc-950 dark:text-zinc-100'
-                    }`}
-                  >
-                    {formatVnd(s.balanceVnd)}
+                <td className="py-3.5 pr-4 text-xs">
+                  <div className="font-mono-num font-medium text-zinc-800 dark:text-zinc-200">
+                    {s.adapterKey}
                   </div>
-                  <div className="text-[11px] text-zinc-400">
-                    Ngưỡng: {formatVnd(s.lowBalanceThresholdVnd)}
+                  <div className="text-zinc-500 dark:text-zinc-400">
+                    {SUPPLIER_CAPABILITY_LABELS[s.capabilityGroup] ?? s.capabilityGroup}
                   </div>
                 </td>
                 <td className="font-mono-num py-3.5 pr-4 text-right text-xs">
@@ -603,10 +818,30 @@ export function AdminSuppliers() {
 
       {formOpen && (
         <Modal
-          title={editing ? `Chỉnh sửa NCC: ${editing.name}` : 'Thêm nhà cung cấp mới'}
+          title={liveEditing ? `Chỉnh sửa NCC: ${liveEditing.name}` : 'Thêm nhà cung cấp mới'}
           onClose={() => setFormOpen(false)}
           size="lg"
         >
+          {liveEditing && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-950/60">
+              <div className="flex items-center gap-2">
+                <Wallet className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
+                <span className="font-medium text-zinc-600 dark:text-zinc-300">Số dư hiện tại:</span>
+                <div className="font-mono-num text-right">{renderBalanceSummary(liveEditing)}</div>
+              </div>
+              <button
+                type="button"
+                disabled={syncingId === liveEditing.id}
+                onClick={() => void handleSyncOne(liveEditing)}
+                className={ROW_BUTTON_CLASS}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${syncingId === liveEditing.id ? 'motion-safe:animate-spin' : ''}`}
+                />
+                Cập nhật số dư
+              </button>
+            </div>
+          )}
           <form onSubmit={handleSave} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div className="space-y-1">
               <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Mã NCC</label>
@@ -827,6 +1062,18 @@ export function AdminSuppliers() {
           size="xl"
         >
           <div className="space-y-3">
+            {liveCatalogSupplier && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs dark:border-zinc-800 dark:bg-zinc-950/60">
+                <div className="flex items-center gap-2">
+                  <Wallet className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
+                  <span className="font-medium text-zinc-600 dark:text-zinc-300">Số dư ví NCC:</span>
+                  <div className="font-mono-num">{renderBalanceSummary(liveCatalogSupplier)}</div>
+                </div>
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Đồng bộ cuối: {formatRelativeTime(liveCatalogSupplier.lastSyncedAt)}
+                </span>
+              </div>
+            )}
             <ListSearchInput
               value={catalogSearch}
               onChange={setCatalogSearch}
