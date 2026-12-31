@@ -4,6 +4,7 @@ import { decryptSecret } from '../lib/crypto.ts';
 import { calculateWarrantyExpiresAt, computeRemainingWarrantyDays } from '../lib/warranty.ts';
 import { sendStructuredAdminAlert } from './notifications.ts';
 import {
+  buildVietQrUrl,
   PaymentRefusedError,
   releasePayment,
   reservePayment,
@@ -732,7 +733,11 @@ export async function toCustomerOrderDetail(
           bankCode: paymentIntent.bank_code,
           accountNumber: paymentIntent.account_number,
           accountName: paymentIntent.account_name,
-          qrUrl: paymentIntent.qr_url,
+          qrUrl: buildVietQrUrl({
+            bankCode: String(paymentIntent.bank_code),
+            accountNumber: String(paymentIntent.account_number),
+            payableVnd: Number(paymentIntent.payable_vnd),
+          }),
           expiresAt: paymentIntent.expires_at,
         }
       : null,

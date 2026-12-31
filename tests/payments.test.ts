@@ -49,12 +49,6 @@ async function buy(idempotencyKey = `order_key_${nextTransaction}`): Promise<Bou
   return ((await response.json()) as { order: Bought }).order;
 }
 
-async function topUp(amountVnd: number): Promise<{ id: string; payableVnd: number }> {
-  const response = await browser.sendJson('POST', '/api/wallet/topup', { amountVnd });
-  expect(response.status).toBeLessThan(300);
-  return ((await response.json()) as { paymentIntent: { id: string; payableVnd: number } }).paymentIntent;
-}
-
 const eventFor = (intent: { id: string; payableVnd: number } | null, patch: Partial<PaymentEvent> = {}): PaymentEvent => ({
   transactionId: String(187523456789010000n + BigInt(nextTransaction++)),
   type: 'paid',
@@ -98,15 +92,19 @@ describe('Bank transfers through the shared hub', () => {
     expect(reserved).toMatchObject({ userId: 'u1', price: bought.totalVnd });
 
     const view = await browser.send(`/api/payments/intents/${bought.paymentIntent.id}`);
-    expect(await view.json()).toMatchObject({
+    const viewBody = (await view.json()) as { paymentIntent: { qrUrl: string } };
+    expect(viewBody).toMatchObject({
       paymentIntent: {
         status: 'pending',
         payableVnd: reserved.amount,
         discountVnd: bought.totalVnd - reserved.amount,
         accountNumber: '0123452867',
-        qrUrl: expect.stringContaining(`970428-0123452867-compact2.png?amount=${reserved.amount}&`),
+        qrUrl: `https://img.vietqr.io/image/970428-0123452867-qr_only.png?amount=${reserved.amount}`,
       },
     });
+    expect(viewBody.paymentIntent.qrUrl).not.toContain('addInfo');
+    expect(viewBody.paymentIntent.qrUrl).not.toContain('accountName');
+    expect(viewBody.paymentIntent.qrUrl).not.toContain('compact2');
     // Mở trang chờ cũng nhắc trung tâm xem hộp thư.
     expect(hub.calls).toContain(`GET /api/payments/${bought.paymentIntent.id}`);
 
@@ -124,12 +122,42 @@ describe('Bank transfers through the shared hub', () => {
   });
 
   it('credits the full top-up amount once', async () => {
-    const intent = await topUp(100_000);
+    const response = await browser.sendJson('POST', '/api/wallet/topup', { amountVnd: 100_000 });
+    expect(response.status).toBeLessThan(300);
+    const { paymentIntent: intent } = (await response.json()) as {
+      paymentIntent: { id: string; payableVnd: number; qrUrl: string };
+    };
     expect(intent.payableVnd).toBeLessThan(100_000);
+    expect(intent.qrUrl).toBe(
+      `https://img.vietqr.io/image/970428-0123452867-qr_only.png?amount=${intent.payableVnd}`,
+    );
+    expect(intent.qrUrl).not.toContain('addInfo');
     const event = eventFor(intent);
     await Promise.all([notify(event), notify(event)]);
     expect(await getWalletBalance(ctx.env.DB, 'u1')).toBe(100_000);
     expect(await reconcileWallets(ctx.env.DB)).toMatchObject({ ok: true });
+  });
+
+  it('normalizes legacy compact2 qr_url rows on read endpoints without addInfo', async () => {
+    const bought = await buy('legacy_qr_order');
+    const legacyUrl = `https://img.vietqr.io/image/970428-0123452867-compact2.png?amount=${bought.paymentIntent.payableVnd}&addInfo=${bought.paymentIntent.id}&accountName=LEGACY+NAME`;
+    await ctx.env.DB.prepare('UPDATE payment_intents SET qr_url = ?1 WHERE id = ?2')
+      .bind(legacyUrl, bought.paymentIntent.id)
+      .run();
+
+    const expectedQrUrl = `https://img.vietqr.io/image/970428-0123452867-qr_only.png?amount=${bought.paymentIntent.payableVnd}`;
+
+    const intentBody = (await (await browser.send(`/api/payments/intents/${bought.paymentIntent.id}`)).json()) as {
+      paymentIntent: { qrUrl: string };
+    };
+    expect(intentBody.paymentIntent.qrUrl).toBe(expectedQrUrl);
+    expect(intentBody.paymentIntent.qrUrl).not.toContain('addInfo');
+
+    const orderBody = (await (await browser.send(`/api/orders/${bought.id}`)).json()) as {
+      order: { paymentIntent: { qrUrl: string } };
+    };
+    expect(orderBody.order.paymentIntent.qrUrl).toBe(expectedQrUrl);
+    expect(orderBody.order.paymentIntent.qrUrl).not.toContain('addInfo');
   });
 
   it('puts a second transfer for the same order into the wallet, even when both arrive together', async () => {

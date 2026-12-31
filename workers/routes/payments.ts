@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../types.ts';
 import { requireAuth } from '../lib/auth.ts';
 import { readHubPayment } from '../lib/hub.ts';
-import type { PaymentIntentRow } from '../services/payments.ts';
+import { buildVietQrUrl, type PaymentIntentRow } from '../services/payments.ts';
 
 /** Ngân hàng có thể báo tiền trễ chừng này sau khi phiếu hết hạn. */
 const LATE_NOTICE_MS = 60 * 60 * 1000;
@@ -39,7 +39,11 @@ paymentRoutes.get('/intents/:id', requireAuth, async (c) => {
       bankCode: intent.bank_code,
       accountNumber: intent.account_number,
       accountName: intent.account_name,
-      qrUrl: intent.qr_url,
+      qrUrl: buildVietQrUrl({
+        bankCode: intent.bank_code,
+        accountNumber: intent.account_number,
+        payableVnd: intent.payable_vnd,
+      }),
       expiresAt: intent.expires_at,
       createdAt: intent.created_at,
     },

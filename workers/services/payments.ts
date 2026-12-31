@@ -88,14 +88,17 @@ export async function releasePayment(env: Env, reserved: ReservedPayment): Promi
   await cancelHubPayment(env, reserved.id).catch(() => undefined);
 }
 
-/** Ảnh VietQR điền sẵn tài khoản, số tiền và nội dung. */
-function buildVietQrUrl(reserved: ReservedPayment): string {
+/** Ảnh VietQR chỉ hiện mã QR và điền sẵn số tiền, giữ nguyên nội dung mặc định của app ngân hàng. */
+export function buildVietQrUrl(params: {
+  bankCode?: string;
+  accountNumber: string;
+  payableVnd: number;
+}): string {
+  const bankCode = params.bankCode || NAM_A_BANK_BIN;
   const query = new URLSearchParams({
-    amount: String(reserved.payableVnd),
-    addInfo: reserved.id,
-    accountName: reserved.accountName,
+    amount: String(params.payableVnd),
   });
-  return `https://img.vietqr.io/image/${NAM_A_BANK_BIN}-${encodeURIComponent(reserved.accountNumber)}-compact2.png?${query}`;
+  return `https://img.vietqr.io/image/${encodeURIComponent(bankCode)}-${encodeURIComponent(params.accountNumber)}-qr_only.png?${query}`;
 }
 
 /** Lưu phiếu thanh toán cho số tiền đã giữ. */
@@ -126,7 +129,7 @@ export async function savePaymentIntent(
       NAM_A_BANK_BIN,
       reserved.accountNumber,
       reserved.accountName,
-      buildVietQrUrl(reserved),
+      buildVietQrUrl({ accountNumber: reserved.accountNumber, payableVnd: reserved.payableVnd }),
       reserved.expiresAt,
       nowMs,
     )
