@@ -50,7 +50,6 @@ interface ProductSummary {
   categoryName: string;
   slug: string;
   name: string;
-  shortDescription: string;
   logoUrl?: string;
   fulfillmentMode: string;
   priceVnd: number;
@@ -221,7 +220,7 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
     }
     if (query) {
       list = list.filter((p) => {
-        const haystack = normalizeVietnamese(`${p.name} ${p.shortDescription} ${p.categoryName}`);
+        const haystack = normalizeVietnamese(`${p.name} ${p.categoryName}`);
         return haystack.includes(query);
       });
     }
@@ -363,7 +362,7 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
             </span>
           </div>
 
-          <div className="flex items-start gap-3">
+          <div className="flex items-center gap-3">
             {product.logoUrl && (
               <img
                 src={product.logoUrl}
@@ -373,14 +372,9 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
                 }`}
               />
             )}
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <h2 className="text-base font-semibold leading-snug text-zinc-950 transition-colors group-hover:text-cyan-700 dark:text-zinc-50 dark:group-hover:text-cyan-300">
-                {product.name}
-              </h2>
-              <p className="line-clamp-2 text-sm text-zinc-600 dark:text-zinc-400">
-                {product.shortDescription}
-              </p>
-            </div>
+            <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug text-zinc-950 transition-colors group-hover:text-cyan-700 dark:text-zinc-50 dark:group-hover:text-cyan-300">
+              {product.name}
+            </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">

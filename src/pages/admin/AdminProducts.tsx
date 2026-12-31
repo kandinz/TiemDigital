@@ -106,7 +106,6 @@ interface AdminProduct {
   categoryName: string;
   slug: string;
   name: string;
-  shortDescription: string;
   description: string;
   logoUrl: string;
   fulfillmentMode: string;
@@ -214,7 +213,6 @@ const EMPTY_FORM = {
   categoryId: '',
   slug: '',
   name: '',
-  shortDescription: '',
   description: '',
   logoUrl: '',
   fulfillmentMode: 'stock',
@@ -398,7 +396,6 @@ export function AdminProducts() {
       categoryId: p.categoryId,
       slug: p.slug,
       name: p.name,
-      shortDescription: p.shortDescription,
       description: p.description,
       logoUrl: p.logoUrl ?? '',
       fulfillmentMode: p.fulfillmentMode,
@@ -435,7 +432,6 @@ export function AdminProducts() {
   const applySupplierInfoToForm = (source: {
     supplierName: string;
     name: string;
-    shortDescription?: string;
     description?: string;
     costVnd: number;
     available: boolean;
@@ -451,9 +447,6 @@ export function AdminProducts() {
           ? roundUpTo1000(source.costVnd * (1 + Math.max(0, effectiveMargin) / 100))
           : Number(prev.priceVnd) || 0;
       const cleanName = source.name.trim();
-      const shortDesc =
-        source.shortDescription?.trim() ||
-        (source.description ? source.description.trim().slice(0, 200) : prev.shortDescription);
       const hasBackupInStock = formOffers.some(
         (o) => o.isActive && (o.stockCount === null || o.stockCount > 0),
       );
@@ -461,7 +454,6 @@ export function AdminProducts() {
         ...prev,
         name: cleanName || prev.name,
         slug: !editingId && cleanName ? slugifyVietnamese(cleanName) : prev.slug,
-        shortDescription: shortDesc,
         description: source.description?.trim() || prev.description,
         fulfillmentMode:
           prev.fulfillmentMode === 'stock_then_supplier' ? 'stock_then_supplier' : 'supplier',
@@ -486,8 +478,8 @@ export function AdminProducts() {
     applySupplierInfoToForm({
       supplierName: offer.supplierName,
       name: matchedCatalog?.name || offer.externalProductName || offer.externalProductId,
-      shortDescription: matchedCatalog?.shortDescription,
-      description: matchedCatalog?.description,
+      description:
+        matchedCatalog?.description?.trim() || matchedCatalog?.shortDescription?.trim(),
       costVnd: offer.costVnd,
       available:
         matchedCatalog !== undefined
@@ -1131,7 +1123,7 @@ export function AdminProducts() {
                 className="input-field"
               />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 sm:col-span-2">
               <label className="text-xs font-medium text-zinc-500">Slug URL</label>
               <input
                 required
@@ -1139,15 +1131,6 @@ export function AdminProducts() {
                 onChange={(e) => setForm({ ...form, slug: e.target.value })}
                 placeholder="chatgpt-plus-1-thang"
                 className="input-field font-mono-num"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-500">Mô tả ngắn</label>
-              <input
-                value={form.shortDescription}
-                onChange={(e) => setForm({ ...form, shortDescription: e.target.value })}
-                placeholder="Hiển thị trên thẻ sản phẩm"
-                className="input-field"
               />
             </div>
             <div className="space-y-1 sm:col-span-2">

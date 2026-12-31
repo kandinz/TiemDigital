@@ -22,7 +22,6 @@ interface ProductDetail {
   categoryName: string;
   slug: string;
   name: string;
-  shortDescription: string;
   description: string;
   logoUrl?: string;
   fulfillmentMode: string;
@@ -229,12 +228,14 @@ export function ProductDetailPage({ slug }: { slug: string }) {
               </a>
             </div>
 
-            <div className="space-y-2 border-t border-zinc-200/80 pt-5 dark:border-zinc-800/80">
-              <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">Mô tả chi tiết</h2>
-              <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
-                {product.description || product.shortDescription}
-              </p>
-            </div>
+            {(product.description ?? '').trim() && (
+              <div className="space-y-2 border-t border-zinc-200/80 pt-5 dark:border-zinc-800/80">
+                <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">Mô tả chi tiết</h2>
+                <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
+                  {product.description}
+                </p>
+              </div>
+            )}
           </div>
         </div>
 

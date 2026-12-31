@@ -122,13 +122,13 @@ catalogRoutes.get('/products', async (c) => {
   if (q) {
     const like = `%${q}%`;
     binds.push(like, like);
-    clauses.push(`(p.name LIKE ?${binds.length - 1} OR p.short_description LIKE ?${binds.length})`);
+    clauses.push(`(p.name LIKE ?${binds.length - 1} OR p.description LIKE ?${binds.length})`);
   }
 
   const sql = `
     SELECT p.id, p.category_id, c.slug AS category_slug, c.name AS category_name,
            c.sort_order AS category_sort_order,
-           p.slug, p.name, p.short_description, p.logo_url, p.fulfillment_mode, p.price_vnd,
+           p.slug, p.name, p.logo_url, p.fulfillment_mode, p.price_vnd,
            p.sale_status, p.warranty_type, p.warranty_duration, p.warranty_terms,
            p.customer_input_required, p.customer_input_label, p.customer_input_placeholder,
            (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available,
@@ -167,7 +167,6 @@ catalogRoutes.get('/products', async (c) => {
       categorySortOrder: Number(row.category_sort_order ?? 0),
       slug: row.slug,
       name: row.name,
-      shortDescription: row.short_description,
       logoUrl: String(row.logo_url ?? ''),
       fulfillmentMode: row.fulfillment_mode,
       priceVnd: row.price_vnd,
@@ -188,7 +187,7 @@ catalogRoutes.get('/products/:slug', async (c) => {
   const slug = c.req.param('slug');
   const row = await c.env.DB.prepare(
     `SELECT p.id, p.category_id, c.slug AS category_slug, c.name AS category_name,
-            p.slug, p.name, p.short_description, p.description, p.logo_url, p.fulfillment_mode, p.price_vnd,
+            p.slug, p.name, p.description, p.logo_url, p.fulfillment_mode, p.price_vnd,
             p.sale_status, p.warranty_type, p.warranty_duration, p.warranty_terms,
             p.customer_input_required, p.customer_input_label, p.customer_input_placeholder,
             (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.status = 'available') AS stock_available,
@@ -222,7 +221,6 @@ catalogRoutes.get('/products/:slug', async (c) => {
       categoryName: row.category_name,
       slug: row.slug,
       name: row.name,
-      shortDescription: row.short_description,
       description: row.description,
       logoUrl: String(row.logo_url ?? ''),
       fulfillmentMode: row.fulfillment_mode,

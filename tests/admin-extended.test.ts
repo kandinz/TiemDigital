@@ -716,7 +716,6 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
       categoryId: 'cat_ai',
       slug: 'linked-chatgpt-custom',
       name: 'ChatGPT Custom Display Name',
-      shortDescription: 'Admin edited short desc',
       description: 'Admin edited full desc',
       fulfillmentMode: 'supplier',
       pricingMode: 'fixed',
@@ -770,6 +769,7 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
     expect(adminProds.pricingConfig.defaultMarginPct).toBe(15);
     const createdProd = adminProds.products.find((p) => p.id === prodId)!;
     expect(createdProd.name).toBe('ChatGPT Custom Display Name');
+    expect('shortDescription' in createdProd).toBe(false);
     expect(createdProd.offers).toHaveLength(2);
     expect(createdProd.offers[0]).toMatchObject({
       externalProductName: 'Original Supplier ChatGPT',
@@ -784,7 +784,14 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
     expect(pubRaw).not.toContain('sup_cat_a');
     expect(pubRaw).not.toContain('stockCount');
     const pubJson = JSON.parse(pubRaw) as { products: Array<{ id: string; inStock: boolean }> };
-    expect(pubJson.products.find((p) => p.id === prodId)?.inStock).toBe(true);
+    const pubCreated = pubJson.products.find((p) => p.id === prodId)!;
+    expect(pubCreated.inStock).toBe(true);
+    expect('shortDescription' in pubCreated).toBe(false);
+
+    const searchByDescRes = await send(ctx, '/api/catalog/products?q=Admin%20edited%20full%20desc');
+    expect(searchByDescRes.status).toBe(200);
+    const searchByDesc = (await searchByDescRes.json()) as { products: Array<{ id: string }> };
+    expect(searchByDesc.products.some((p) => p.id === prodId)).toBe(true);
 
     const now = Date.now();
     await ctx.env.DB.prepare(
