@@ -154,7 +154,7 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
   const { navigate } = useRouter();
   const [categories, setCategories] = useState<Category[]>([]);
   const [allProducts, setAllProducts] = useState<ProductSummary[]>([]);
-  const [sortBy, setSortBy] = useState<SortKey>('default');
+  const [sortBy, setSortBy] = useState<SortKey>('price_asc');
   const [searchText, setSearchText] = useState('');
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
@@ -414,9 +414,6 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
 
   const AllIcon = getCategoryMeta('').icon;
   const allTintClass = getCategoryMeta('').tintClass;
-  const activeMeta = activeCategory ? getCategoryMeta(activeCategory.slug) : null;
-  const ActiveIcon = activeMeta?.icon;
-  const isActiveCopied = Boolean(activeCategory && copiedSlug === activeCategory.slug);
   const gridClass = 'grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3';
 
   return (
@@ -583,7 +580,9 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
       </aside>
 
       <div className="min-w-0 space-y-4">
-        {!activeCategory && <h1 className="sr-only">Danh mục sản phẩm Tiệm Digital</h1>}
+        <h1 className="sr-only">
+          {activeCategory ? activeCategory.name : 'Danh mục sản phẩm Tiệm Digital'}
+        </h1>
 
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-zinc-400" />
@@ -606,44 +605,22 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
           )}
         </div>
 
-        {activeCategory && activeMeta && ActiveIcon && (
-          <section
-            aria-label="Thông tin danh mục đang chọn"
-            className="card-surface flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3.5"
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              {activeCategory.logoUrl ? (
-                <img
-                  src={activeCategory.logoUrl}
-                  alt={activeCategory.name}
-                  className="h-10 w-10 shrink-0 rounded-xl border border-zinc-200/80 bg-white object-cover dark:border-zinc-700/80 dark:bg-zinc-900"
-                />
-              ) : (
-                <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${activeMeta.tintClass}`}
-                >
-                  <ActiveIcon className="h-5 w-5" />
-                </span>
-              )}
-              <div className="min-w-0">
-                <h1 className="truncate text-base font-bold text-zinc-950 sm:text-lg dark:text-zinc-50">
-                  {activeCategory.name}
-                </h1>
-                {activeCategory.description && (
-                  <p className="line-clamp-2 text-xs leading-relaxed text-zinc-600 sm:text-[13px] dark:text-zinc-400">
-                    {activeCategory.description}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <section className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-xs text-zinc-500 sm:text-sm dark:text-zinc-400">
+              Hiển thị{' '}
+              <strong className="font-price font-semibold text-zinc-950 dark:text-zinc-100">
+                {visibleProducts.length}
+              </strong>{' '}
+              sản phẩm
+            </p>
+            {activeCategory && (
               <button
                 type="button"
                 onClick={() => void handleCopyCategoryUrl(activeCategory)}
-                className="btn-secondary inline-flex h-9 cursor-pointer items-center gap-1.5 px-3 text-xs font-semibold"
+                className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-zinc-600 hover:text-cyan-600 md:hidden dark:text-zinc-300 dark:hover:text-cyan-400"
               >
-                {isActiveCopied ? (
+                {copiedSlug === activeCategory.slug ? (
                   <>
                     <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     Đã sao chép
@@ -655,25 +632,7 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
                   </>
                 )}
               </button>
-              <Link
-                to="/"
-                className="inline-flex h-9 items-center px-2 text-xs font-semibold text-cyan-600 hover:underline dark:text-cyan-400"
-              >
-                Xem tất cả
-              </Link>
-            </div>
-          </section>
-        )}
-
-        <section className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-xs text-zinc-500 sm:text-sm dark:text-zinc-400">
-              Hiển thị{' '}
-              <strong className="font-price font-semibold text-zinc-950 dark:text-zinc-100">
-                {visibleProducts.length}
-              </strong>{' '}
-              sản phẩm
-            </p>
+            )}
             {hasFilters && (
               <button
                 type="button"
@@ -711,9 +670,9 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
               onChange={(e) => setSortBy(e.target.value as SortKey)}
               className="input-field h-10 w-full sm:w-44"
             >
-              <option value="default">Mặc định</option>
               <option value="price_asc">Giá thấp → cao</option>
               <option value="price_desc">Giá cao → thấp</option>
+              <option value="default">Mặc định</option>
             </select>
           </div>
         </section>
