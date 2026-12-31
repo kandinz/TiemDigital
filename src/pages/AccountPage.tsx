@@ -145,7 +145,7 @@ function PoliciesSection() {
   return (
     <section className="space-y-2">
       <h2 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-        Thông tin &amp; Chính sách
+        Chính sách
       </h2>
       <div className="card-surface divide-y divide-zinc-200/70 overflow-hidden dark:divide-zinc-800/80">
         {items.map((item) => {
@@ -183,9 +183,9 @@ function SupportSection({
   const externalChannels = buildExternalSupportChannels(support);
 
   return (
-    <section className="space-y-2 md:hidden" aria-label="Hỗ trợ trực tuyến">
+    <section className="space-y-2 md:hidden" aria-label="Hỗ trợ">
       <h2 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-        Hỗ trợ trực tuyến
+        Hỗ trợ
       </h2>
       <div className="card-surface divide-y divide-zinc-200/70 overflow-hidden dark:divide-zinc-800/80">
         {externalChannels.map((channel) => {
@@ -196,20 +196,15 @@ function SupportSection({
               href={channel.href}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex min-h-[56px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
+              className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
             >
               <span
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${channel.tintClass}`}
               >
                 <Icon className="h-4.5 w-4.5" />
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
-                  {channel.label}
-                </span>
-                <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">
-                  {channel.sub}
-                </span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
+                {channel.label}
               </span>
               <ExternalLink className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
             </a>
@@ -218,18 +213,13 @@ function SupportSection({
 
         <Link
           to={isLoggedIn ? '/tickets' : '/auth'}
-          className="flex min-h-[56px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
+          className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
         >
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300">
             <LifeBuoy className="h-4.5 w-4.5" />
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
-              {isLoggedIn ? 'Gửi Ticket hỗ trợ' : 'Đăng nhập gửi Ticket'}
-            </span>
-            <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">
-              Bảo hành &amp; tra cứu đơn
-            </span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
+            {isLoggedIn ? 'Gửi Ticket hỗ trợ' : 'Đăng nhập gửi Ticket'}
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
         </Link>
@@ -260,14 +250,9 @@ export function GuestAccountView({ supportConfig }: { supportConfig?: SupportCon
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-500/12 text-cyan-700 ring-1 ring-inset ring-cyan-500/20 dark:bg-cyan-400/15 dark:text-cyan-300 dark:ring-cyan-400/25">
           <User className="h-7 w-7" />
         </div>
-        <div className="space-y-1.5">
-          <h1 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-            Tài khoản Tiệm Digital
-          </h1>
-          <p className="mx-auto max-w-sm text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
-            Đăng nhập để xem số dư ví, theo dõi đơn hàng và gửi hỗ trợ bảo hành.
-          </p>
-        </div>
+        <h1 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+          Tài khoản Tiệm Digital
+        </h1>
         <Link
           to="/auth"
           className="btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm sm:w-auto sm:min-w-[220px]"
@@ -427,14 +412,14 @@ export function AccountHub({
     activity.activeOrders > 0
       ? `${activity.activeOrders} đang xử lý`
       : activity.totalOrders > 0
-        ? `${activity.totalOrders} đơn đã đặt`
-        : 'Theo dõi & bảo hành';
+        ? `${activity.totalOrders} đơn`
+        : null;
   const ticketsSubtitle =
     activity.openTickets > 0
       ? `${activity.openTickets} đang mở`
       : activity.totalTickets > 0
-        ? `${activity.totalTickets} yêu cầu`
-        : 'Bảo hành & hỗ trợ';
+        ? `${activity.totalTickets} ticket`
+        : null;
 
   return (
     <div className="mx-auto max-w-2xl space-y-4 sm:space-y-5">
@@ -510,7 +495,7 @@ export function AccountHub({
       <section className="grid grid-cols-2 gap-2.5 sm:gap-3" aria-label="Thao tác nhanh">
         <Link
           to="/orders"
-          className="card-surface flex min-h-[76px] items-center gap-3 p-3.5 transition-colors hover:border-cyan-500/40 active:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 sm:p-4 dark:hover:border-cyan-400/35 dark:active:bg-white/[0.04]"
+          className="card-surface flex min-h-[68px] items-center gap-3 p-3.5 transition-colors hover:border-cyan-500/40 active:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 sm:p-4 dark:hover:border-cyan-400/35 dark:active:bg-white/[0.04]"
         >
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300">
             <Package className="h-5 w-5" />
@@ -519,21 +504,23 @@ export function AccountHub({
             <span className="block truncate text-sm font-semibold text-zinc-950 dark:text-zinc-100">
               Đơn hàng
             </span>
-            <span
-              className={`block truncate text-xs ${
-                activity.activeOrders > 0
-                  ? 'font-medium text-amber-700 dark:text-amber-300'
-                  : 'text-zinc-500 dark:text-zinc-400'
-              }`}
-            >
-              {ordersSubtitle}
-            </span>
+            {ordersSubtitle && (
+              <span
+                className={`block truncate text-xs ${
+                  activity.activeOrders > 0
+                    ? 'font-medium text-amber-700 dark:text-amber-300'
+                    : 'text-zinc-500 dark:text-zinc-400'
+                }`}
+              >
+                {ordersSubtitle}
+              </span>
+            )}
           </span>
         </Link>
 
         <Link
           to="/tickets"
-          className="card-surface flex min-h-[76px] items-center gap-3 p-3.5 transition-colors hover:border-cyan-500/40 active:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 sm:p-4 dark:hover:border-cyan-400/35 dark:active:bg-white/[0.04]"
+          className="card-surface flex min-h-[68px] items-center gap-3 p-3.5 transition-colors hover:border-cyan-500/40 active:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 sm:p-4 dark:hover:border-cyan-400/35 dark:active:bg-white/[0.04]"
         >
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300">
             <LifeBuoy className="h-5 w-5" />
@@ -542,15 +529,17 @@ export function AccountHub({
             <span className="block truncate text-sm font-semibold text-zinc-950 dark:text-zinc-100">
               Ticket hỗ trợ
             </span>
-            <span
-              className={`block truncate text-xs ${
-                activity.openTickets > 0
-                  ? 'font-medium text-cyan-700 dark:text-cyan-300'
-                  : 'text-zinc-500 dark:text-zinc-400'
-              }`}
-            >
-              {ticketsSubtitle}
-            </span>
+            {ticketsSubtitle && (
+              <span
+                className={`block truncate text-xs ${
+                  activity.openTickets > 0
+                    ? 'font-medium text-cyan-700 dark:text-cyan-300'
+                    : 'text-zinc-500 dark:text-zinc-400'
+                }`}
+              >
+                {ticketsSubtitle}
+              </span>
+            )}
           </span>
         </Link>
       </section>
@@ -558,18 +547,13 @@ export function AccountHub({
       {user.role === 'admin' && (
         <Link
           to="/admin"
-          className="flex min-h-[58px] items-center gap-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-3 transition-colors hover:bg-cyan-500/15 active:bg-cyan-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:border-cyan-400/30 dark:bg-cyan-400/10 dark:hover:bg-cyan-400/15"
+          className="flex min-h-[52px] items-center gap-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-3 transition-colors hover:bg-cyan-500/15 active:bg-cyan-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:border-cyan-400/30 dark:bg-cyan-400/10 dark:hover:bg-cyan-400/15"
         >
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-600 text-white dark:bg-cyan-400 dark:text-zinc-950">
             <ShieldCheck className="h-4.5 w-4.5" />
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-semibold text-cyan-900 dark:text-cyan-100">
-              Bảng quản trị Admin
-            </span>
-            <span className="block truncate text-xs text-cyan-800/80 dark:text-cyan-200/80">
-              Quản lý đơn hàng, kho &amp; nhà cung cấp
-            </span>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-cyan-900 dark:text-cyan-100">
+            Bảng quản trị Admin
           </span>
           <ChevronRight className="h-4.5 w-4.5 shrink-0 text-cyan-700 dark:text-cyan-300" />
         </Link>
@@ -583,36 +567,26 @@ export function AccountHub({
           <button
             type="button"
             onClick={openProfileSheet}
-            className="flex min-h-[56px] w-full cursor-pointer items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
+            className="flex min-h-[52px] w-full cursor-pointer items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
           >
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-500/12 text-cyan-600 dark:bg-cyan-400/15 dark:text-cyan-300">
               <User className="h-4.5 w-4.5" />
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
-                Thông tin cá nhân
-              </span>
-              <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">
-                {user.name}
-              </span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
+              Thông tin cá nhân
             </span>
             <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
           </button>
 
           <a
             href="/api/hub/account"
-            className="flex min-h-[56px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
+            className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
           >
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-500/12 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300">
               <Lock className="h-4.5 w-4.5" />
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
-                Mật khẩu &amp; bảo mật
-              </span>
-              <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">
-                Đổi mật khẩu tại Tiệm Digital Hub
-              </span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
+              Mật khẩu &amp; bảo mật
             </span>
             <ExternalLink className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
           </a>
@@ -622,7 +596,7 @@ export function AccountHub({
       <SupportSection isLoggedIn supportConfig={supportConfig} />
       <PoliciesSection />
 
-      <div className="space-y-3 pt-1">
+      <div className="pt-1">
         <button
           type="button"
           onClick={() => setActiveSheet('signout')}
@@ -631,9 +605,6 @@ export function AccountHub({
           <LogOut className="h-4 w-4" />
           Đăng xuất
         </button>
-        <p className="text-center text-[11px] text-zinc-400 dark:text-zinc-500">
-          Tiệm Digital · Đồng bộ tài khoản với TD Flow Hub
-        </p>
       </div>
 
       {activeSheet === 'profile' && (
@@ -724,7 +695,7 @@ export function AccountHub({
           }
         >
           <p className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
-            Bạn sẽ đăng xuất khỏi Tiệm Digital và Tiệm Digital Hub trên thiết bị này.
+            Bạn chắc chắn muốn đăng xuất?
           </p>
         </Modal>
       )}

@@ -115,7 +115,7 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
     expect(html).not.toContain('Giao diện &amp; Hiển thị');
     expect(html).not.toContain('Chọn giao diện hiển thị');
 
-    expect(html).toContain('aria-label="Hỗ trợ trực tuyến"');
+    expect(html).toContain('aria-label="Hỗ trợ"');
     expect(html).toContain('md:hidden');
     expect(html).toContain('Chat qua Zalo');
     expect(html).toContain('Nhắn Telegram');
@@ -124,6 +124,13 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
     expect(html).toContain('href="https://zalo.me/0900000000"');
     expect(html).toContain('href="https://t.me/tiemdigital_support"');
     expect(html).toContain('href="https://m.me/tiemdigital"');
+
+    expect(html).not.toContain('Đồng bộ tài khoản');
+    expect(html).not.toContain('Đổi mật khẩu tại Tiệm Digital Hub');
+    expect(html).not.toContain('Theo dõi &amp; bảo hành');
+    expect(html).not.toContain('Bảo hành &amp; hỗ trợ');
+    expect(html).not.toContain('Phản hồi nhanh');
+    expect(html).not.toContain('Bảo hành &amp; tra cứu đơn');
   });
 
   it('renders admin banner without exposing telegram chat id setting', () => {
@@ -145,6 +152,7 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
 
     expect(html).toContain('Admin');
     expect(html).toContain('href="/admin"');
+    expect(html).not.toContain('Quản lý đơn hàng, kho');
     expect(html).not.toContain('Thông báo Telegram');
     expect(html).not.toContain('Đã bật');
     expect(html).not.toContain('987654321');
@@ -158,12 +166,15 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
     );
 
     expect(html).toContain('href="/auth"');
-    expect(html).toContain('aria-label="Hỗ trợ trực tuyến"');
+    expect(html).toContain('aria-label="Hỗ trợ"');
     expect(html).toContain('md:hidden');
     expect(html).toContain('Chat qua Zalo');
     expect(html).toContain('Nhắn Telegram');
     expect(html).toContain('Nhắn Messenger');
     expect(html).toContain('Đăng nhập gửi Ticket');
+    expect(html).not.toContain('Đăng nhập để xem số dư ví');
+    expect(html).not.toContain('Phản hồi nhanh');
+    expect(html).not.toContain('Bảo hành &amp; tra cứu đơn');
     expect(html).not.toContain('Giao diện &amp; Hiển thị');
     expect(html).not.toContain('Chọn giao diện hiển thị');
     expect(html).toContain('href="/legal/terms"');
