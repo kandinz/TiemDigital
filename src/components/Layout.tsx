@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Wallet,
   Package,
@@ -7,8 +7,6 @@ import {
   LogOut,
   LogIn,
   User,
-  Menu,
-  X,
   Store,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext.tsx';
@@ -19,15 +17,13 @@ import { BrandLogo } from './BrandLogo.tsx';
 import { SupportFloatingWidget } from './SupportFloatingWidget.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 
-/** Khung giao diện cửa hàng với thanh đỉnh kính mờ, menu trượt và thanh điều hướng đáy cho di động. */
+/** Khung giao diện cửa hàng với thanh đỉnh kính mờ và thanh điều hướng đáy cho di động. */
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, walletBalanceVnd, signOut } = useAuth();
   const { path } = useRouter();
-  const [mobileOpen, setMobileOpen] = useState(false);
   const hideMobileBottomNav = isFocusedCheckoutPath(path);
 
   const handleSignOut = async () => {
-    setMobileOpen(false);
     await signOut();
   };
 
@@ -63,7 +59,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     {
       key: 'account',
       label: 'Tài khoản',
-      to: user ? '/account' : '/auth',
+      to: '/account',
       active: isAccountNavPath(path),
       icon: User,
     },
@@ -80,11 +76,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 aria-hidden
                 className="hidden h-5 w-px shrink-0 bg-zinc-200 sm:block dark:bg-zinc-800"
               />
-              <AppSwitcher
-                onOpenChange={(isOpen) => {
-                  if (isOpen) setMobileOpen(false);
-                }}
-              />
+              <AppSwitcher />
             </div>
             <nav
               aria-label="Điều hướng chính"
@@ -152,100 +144,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <span className="whitespace-nowrap">Đăng nhập</span>
               </Link>
             )}
-
-            <button
-              type="button"
-              onClick={() => setMobileOpen((v) => !v)}
-              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 md:hidden dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
-              aria-label="Menu"
-            >
-              {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-            </button>
           </div>
         </div>
-
-        {mobileOpen && (
-          <>
-            <button
-              type="button"
-              aria-label="Đóng menu"
-              onClick={() => setMobileOpen(false)}
-              className="fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top))] z-20 cursor-default bg-black/40 backdrop-blur-[1px] md:hidden"
-            />
-            <div className="relative z-30 space-y-1 border-t border-zinc-200 bg-white px-3.5 py-3 shadow-xl md:hidden dark:border-zinc-800 dark:bg-zinc-950">
-              {user && (
-                <>
-                  <Link
-                    to="/tickets"
-                    onClick={() => setMobileOpen(false)}
-                    className="flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-900"
-                  >
-                    <LifeBuoy className="h-4 w-4 text-zinc-500 dark:text-zinc-400" />
-                    Ticket hỗ trợ
-                  </Link>
-                  {user.role === 'admin' && (
-                    <Link
-                      to="/admin"
-                      onClick={() => setMobileOpen(false)}
-                      className="flex min-h-[44px] items-center gap-2.5 rounded-xl bg-cyan-500/10 px-3 text-sm font-semibold text-cyan-700 dark:bg-cyan-400/10 dark:text-cyan-300"
-                    >
-                      <ShieldCheck className="h-4 w-4" />
-                      Bảng quản trị Admin
-                    </Link>
-                  )}
-                </>
-              )}
-
-              <div className="border-t border-zinc-200/80 pt-2 dark:border-zinc-800/80">
-                <Link
-                  to="/legal/terms"
-                  onClick={() => setMobileOpen(false)}
-                  className="flex min-h-[44px] items-center rounded-xl px-3 text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-900"
-                >
-                  Điều khoản &amp; Chủ quản
-                </Link>
-                <Link
-                  to="/legal/privacy"
-                  onClick={() => setMobileOpen(false)}
-                  className="flex min-h-[44px] items-center rounded-xl px-3 text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-900"
-                >
-                  Chính sách bảo mật
-                </Link>
-                <Link
-                  to="/legal/warranty"
-                  onClick={() => setMobileOpen(false)}
-                  className="flex min-h-[44px] items-center rounded-xl px-3 text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-900"
-                >
-                  Bảo hành &amp; Khiếu nại
-                </Link>
-              </div>
-
-              {user ? (
-                <div className="border-t border-zinc-200/80 pt-2 dark:border-zinc-800/80">
-                  <button
-                    type="button"
-                    onClick={handleSignOut}
-                    className="flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left text-sm font-medium text-red-600 hover:bg-red-500/10 dark:text-red-400"
-                  >
-                    <LogOut className="h-4 w-4" />
-                    Đăng xuất ({user.username || user.name})
-                  </button>
-                </div>
-              ) : (
-                <div className="border-t border-zinc-200/80 pt-2 dark:border-zinc-800/80">
-                  <Link
-                    to="/auth"
-                    onClick={() => setMobileOpen(false)}
-                    className="btn-primary flex min-h-[44px] items-center justify-center gap-2 text-sm"
-                  >
-                    <LogIn className="h-4 w-4" />
-                    Đăng nhập / Đăng ký
-                  </Link>
-                </div>
-              )}
-            </div>
-          </>
-        )}
       </header>
 
       <main

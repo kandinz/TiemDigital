@@ -10,6 +10,8 @@ import {
   Lock,
   LogIn,
   LogOut,
+  MessageCircle,
+  MessagesSquare,
   Moon,
   Package,
   Pencil,
@@ -20,13 +22,18 @@ import {
   Sun,
   User,
   Wallet,
-  X,
 } from 'lucide-react';
 import { Modal } from '../components/Modal.tsx';
 import { apiRequest } from '../lib/api.ts';
 import { useAuth, type AuthUser } from '../lib/authContext.tsx';
 import { formatVnd } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
+import {
+  buildExternalSupportChannels,
+  useSupportConfig,
+  type ExternalSupportChannel,
+  type SupportConfig,
+} from '../lib/support.ts';
 import { useTheme } from '../lib/themeContext.tsx';
 import { showError, showToast } from '../lib/toast.ts';
 
@@ -37,7 +44,13 @@ export interface AccountActivitySummary {
   totalTickets: number;
 }
 
-type ActiveSheet = 'profile' | 'telegram' | 'signout' | null;
+type ActiveSheet = 'profile' | 'signout' | null;
+
+const SUPPORT_CHANNEL_ICONS: Record<ExternalSupportChannel['key'], typeof MessageCircle> = {
+  zalo: MessageCircle,
+  telegram: Send,
+  messenger: MessagesSquare,
+};
 
 const ACTIVE_ORDER_STATUSES = new Set(['pending_payment', 'preparing', 'partial']);
 const OPEN_TICKET_STATUSES = new Set(['open', 'in_progress']);
@@ -221,6 +234,73 @@ function PoliciesSection() {
   );
 }
 
+/** Nhóm kênh hỗ trợ trực tuyến chỉ hiển thị trên mobile (desktop dùng nút nổi góc dưới phải). */
+function SupportSection({
+  isLoggedIn,
+  supportConfig,
+}: {
+  isLoggedIn: boolean;
+  supportConfig?: SupportConfig;
+}) {
+  const support = useSupportConfig(supportConfig);
+  const externalChannels = buildExternalSupportChannels(support);
+
+  return (
+    <section className="space-y-2 md:hidden" aria-label="Hỗ trợ trực tuyến">
+      <h2 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+        Hỗ trợ trực tuyến
+      </h2>
+      <div className="card-surface divide-y divide-zinc-200/70 overflow-hidden dark:divide-zinc-800/80">
+        {externalChannels.map((channel) => {
+          const Icon = SUPPORT_CHANNEL_ICONS[channel.key];
+          return (
+            <a
+              key={channel.key}
+              href={channel.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-[56px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
+            >
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${channel.tintClass}`}
+              >
+                <Icon className="h-4.5 w-4.5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
+                  {channel.label}
+                </span>
+                <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">
+                  {channel.sub}
+                </span>
+              </span>
+              <ExternalLink className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
+            </a>
+          );
+        })}
+
+        <Link
+          to={isLoggedIn ? '/tickets' : '/auth'}
+          className="flex min-h-[56px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300">
+            <LifeBuoy className="h-4.5 w-4.5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
+              {isLoggedIn ? 'Gửi Ticket hỗ trợ' : 'Đăng nhập gửi Ticket'}
+            </span>
+            <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">
+              Bảo hành &amp; tra cứu đơn
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
+        </Link>
+      </div>
+    </section>
+  );
+}
+
 /** Khung xương tải trang tài khoản để tránh chớp màn hình đăng nhập khi tải lại. */
 function AccountSkeleton() {
   return (
@@ -235,10 +315,10 @@ function AccountSkeleton() {
   );
 }
 
-/** Giao diện tab tài khoản khi khách chưa đăng nhập, vẫn cho đổi giao diện và xem chính sách. */
-function GuestAccountView() {
+/** Giao diện tab tài khoản khi khách chưa đăng nhập, vẫn cho liên hệ hỗ trợ, đổi giao diện và xem chính sách. */
+export function GuestAccountView({ supportConfig }: { supportConfig?: SupportConfig }) {
   return (
-    <div className="mx-auto max-w-2xl space-y-4 pb-8 sm:space-y-5 md:pb-0">
+    <div className="mx-auto max-w-2xl space-y-4 sm:space-y-5">
       <section className="hero-glow card-surface space-y-4 p-5 text-center sm:p-6">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-500/12 text-cyan-700 ring-1 ring-inset ring-cyan-500/20 dark:bg-cyan-400/15 dark:text-cyan-300 dark:ring-cyan-400/25">
           <User className="h-7 w-7" />
@@ -260,6 +340,7 @@ function GuestAccountView() {
         </Link>
       </section>
 
+      <SupportSection isLoggedIn={false} supportConfig={supportConfig} />
       <AppearanceSection />
       <PoliciesSection />
     </div>
@@ -294,16 +375,17 @@ export function AccountHub({
   walletBalanceVnd,
   refreshMe,
   signOut,
+  supportConfig,
 }: {
   user: AuthUser;
   walletBalanceVnd: number;
   refreshMe: () => Promise<void>;
   signOut: () => Promise<void>;
+  supportConfig?: SupportConfig;
 }) {
   const [activity, setActivity] = useState<AccountActivitySummary>(EMPTY_ACTIVITY);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [nameInput, setNameInput] = useState(user.name);
-  const [telegramInput, setTelegramInput] = useState(user.telegramChatId ?? '');
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -342,12 +424,6 @@ export function AccountHub({
     setNameInput(user.name);
     setSheetError(null);
     setActiveSheet('profile');
-  };
-
-  const openTelegramSheet = () => {
-    setTelegramInput(user.telegramChatId ?? '');
-    setSheetError(null);
-    setActiveSheet('telegram');
   };
 
   const closeSheet = () => {
@@ -400,35 +476,6 @@ export function AccountHub({
     }
   };
 
-  const handleSaveTelegram = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSheetError(null);
-    const trimmedTelegram = telegramInput.trim();
-    if (trimmedTelegram.length > 64) {
-      setSheetError('Telegram Chat ID tối đa 64 ký tự.');
-      return;
-    }
-    setSaving(true);
-    try {
-      await apiRequest('/api/account/profile', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          name: user.name,
-          telegramChatId: trimmedTelegram || null,
-        }),
-      });
-      await refreshMe();
-      setActiveSheet(null);
-      showToast(
-        trimmedTelegram ? 'Đã cập nhật thông báo Telegram.' : 'Đã tắt thông báo Telegram.',
-      );
-    } catch (err) {
-      setSheetError(err instanceof Error ? err.message : 'Cập nhật thất bại.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleConfirmSignOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
@@ -454,7 +501,7 @@ export function AccountHub({
         : 'Bảo hành & hỗ trợ';
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 pb-8 sm:space-y-5 md:pb-0">
+    <div className="mx-auto max-w-2xl space-y-4 sm:space-y-5">
       <h1 className="sr-only sm:not-sr-only sm:text-2xl sm:font-bold sm:tracking-tight sm:text-zinc-950 dark:sm:text-zinc-50">
         Tài khoản
       </h1>
@@ -616,40 +663,6 @@ export function AccountHub({
             <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
           </button>
 
-          <button
-            type="button"
-            onClick={openTelegramSheet}
-            className="flex min-h-[56px] w-full cursor-pointer items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
-          >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300">
-              <Send className="h-4.5 w-4.5" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-zinc-950 dark:text-zinc-100">
-                Thông báo Telegram
-              </span>
-              <span
-                className={`block truncate text-xs text-zinc-500 dark:text-zinc-400 ${
-                  user.telegramChatId ? 'font-code' : ''
-                }`}
-              >
-                {user.telegramChatId
-                  ? `Chat ID: ${user.telegramChatId}`
-                  : 'Nhận tin nhắn khi giao đơn & bảo hành'}
-              </span>
-            </span>
-            <span
-              className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                user.telegramChatId
-                  ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
-                  : 'bg-zinc-500/12 text-zinc-600 dark:bg-zinc-400/15 dark:text-zinc-400'
-              }`}
-            >
-              {user.telegramChatId ? 'Đã bật' : 'Chưa bật'}
-            </span>
-            <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
-          </button>
-
           <a
             href="/api/hub/account"
             className="flex min-h-[56px] w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-500 sm:px-4 dark:hover:bg-white/[0.04] dark:active:bg-white/[0.07]"
@@ -670,6 +683,7 @@ export function AccountHub({
         </div>
       </section>
 
+      <SupportSection isLoggedIn supportConfig={supportConfig} />
       <AppearanceSection />
       <PoliciesSection />
 
@@ -738,78 +752,6 @@ export function AccountHub({
                 onChange={(e) => setNameInput(e.target.value)}
                 className="input-field h-11"
               />
-            </div>
-
-            {sheetError && (
-              <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-                {sheetError}
-              </p>
-            )}
-          </div>
-        </Modal>
-      )}
-
-      {activeSheet === 'telegram' && (
-        <Modal
-          title="Thông báo Telegram"
-          onClose={closeSheet}
-          onSubmit={handleSaveTelegram}
-          footer={
-            <div className="grid grid-cols-2 gap-2.5 sm:flex sm:justify-end">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={closeSheet}
-                className="btn-secondary min-h-[44px] cursor-pointer px-4 text-sm"
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="btn-primary min-h-[44px] cursor-pointer px-5 text-sm"
-              >
-                {saving ? 'Đang lưu...' : 'Lưu cài đặt'}
-              </button>
-            </div>
-          }
-        >
-          <div className="space-y-4">
-            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              Nhập Telegram Chat ID cá nhân để nhận thông báo tự động về đơn hàng và bảo hành. Để
-              trống rồi lưu nếu muốn tắt.
-            </p>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="account-telegram-chat-id"
-                className="text-sm font-medium text-zinc-900 dark:text-zinc-100"
-              >
-                Telegram Chat ID
-              </label>
-              <div className="relative">
-                <input
-                  id="account-telegram-chat-id"
-                  type="text"
-                  maxLength={64}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="VD: 123456789"
-                  value={telegramInput}
-                  onChange={(e) => setTelegramInput(e.target.value)}
-                  className="input-field font-code h-11 pr-10"
-                />
-                {telegramInput && (
-                  <button
-                    type="button"
-                    aria-label="Xóa Telegram Chat ID"
-                    onClick={() => setTelegramInput('')}
-                    className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
             </div>
 
             {sheetError && (

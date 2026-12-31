@@ -1,58 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { Headset, LifeBuoy, MessageCircle, MessagesSquare, Send, X } from 'lucide-react';
-import { apiRequest } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { Link, useRouter } from '../lib/router.tsx';
+import {
+  buildExternalSupportChannels,
+  useSupportConfig,
+  type ExternalSupportChannel,
+} from '../lib/support.ts';
 
-interface SupportConfig {
-  zaloUrl: string;
-  telegramUrl: string;
-  messengerUrl: string;
-}
-
-const EMPTY_SUPPORT: SupportConfig = {
-  zaloUrl: '',
-  telegramUrl: '',
-  messengerUrl: '',
+const CHANNEL_ICONS: Record<ExternalSupportChannel['key'], typeof MessageCircle> = {
+  zalo: MessageCircle,
+  telegram: Send,
+  messenger: MessagesSquare,
 };
 
-/** Chỉ chấp nhận đường dẫn http/https hợp lệ để tránh chèn giao thức không an toàn. */
-function isSafeExternalUrl(url: string): boolean {
-  if (!url) return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
-
-/** Nút hỗ trợ nổi góc dưới phải mở nhanh menu Zalo, Telegram, Messenger và Ticket. */
+/** Nút hỗ trợ nổi góc dưới phải trên desktop (trên mobile chuyển vào tab Tài khoản). */
 export function SupportFloatingWidget() {
   const { user } = useAuth();
   const { path } = useRouter();
   const [open, setOpen] = useState(false);
-  const [support, setSupport] = useState<SupportConfig>(EMPTY_SUPPORT);
+  const support = useSupportConfig();
   const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void apiRequest<{ support: SupportConfig }>('/api/catalog/support')
-      .then((res) => {
-        if (!active || !res?.support) return;
-        setSupport({
-          zaloUrl: isSafeExternalUrl(res.support.zaloUrl) ? res.support.zaloUrl : '',
-          telegramUrl: isSafeExternalUrl(res.support.telegramUrl) ? res.support.telegramUrl : '',
-          messengerUrl: isSafeExternalUrl(res.support.messengerUrl) ? res.support.messengerUrl : '',
-        });
-      })
-      .catch(() => {
-        if (active) setSupport(EMPTY_SUPPORT);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -72,49 +40,16 @@ export function SupportFloatingWidget() {
     };
   }, [open]);
 
-  const positionClass = path.startsWith('/products/')
-    ? 'right-3.5 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-6'
-    : path.startsWith('/pay/')
-      ? 'right-3.5 bottom-[calc(1rem+env(safe-area-inset-bottom))] md:right-6 md:bottom-6'
-      : 'right-3.5 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:right-6 md:bottom-6';
+  const desktopBottomClass = path.startsWith('/products/')
+    ? 'md:bottom-[calc(5.5rem+env(safe-area-inset-bottom))] lg:bottom-6'
+    : 'md:bottom-6';
 
-  const externalChannels = [
-    support.zaloUrl
-      ? {
-          key: 'zalo',
-          label: 'Chat qua Zalo',
-          sub: 'Phản hồi nhanh',
-          href: support.zaloUrl,
-          icon: MessageCircle,
-          tintClass: 'bg-sky-500/12 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300',
-        }
-      : null,
-    support.telegramUrl
-      ? {
-          key: 'telegram',
-          label: 'Nhắn Telegram',
-          sub: 'Hỗ trợ trực tiếp',
-          href: support.telegramUrl,
-          icon: Send,
-          tintClass: 'bg-cyan-500/12 text-cyan-600 dark:bg-cyan-400/15 dark:text-cyan-300',
-        }
-      : null,
-    support.messengerUrl
-      ? {
-          key: 'messenger',
-          label: 'Nhắn Messenger',
-          sub: 'Qua Facebook',
-          href: support.messengerUrl,
-          icon: MessagesSquare,
-          tintClass: 'bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300',
-        }
-      : null,
-  ].filter((item): item is NonNullable<typeof item> => item !== null);
+  const externalChannels = buildExternalSupportChannels(support);
 
   return (
     <div
       ref={containerRef}
-      className={`fixed z-40 flex flex-col items-end gap-2.5 ${positionClass}`}
+      className={`fixed right-6 z-40 hidden flex-col items-end gap-2.5 md:flex ${desktopBottomClass}`}
     >
       {open && (
         <div
@@ -131,7 +66,7 @@ export function SupportFloatingWidget() {
 
           <div className="space-y-1 p-2">
             {externalChannels.map((channel) => {
-              const Icon = channel.icon;
+              const Icon = CHANNEL_ICONS[channel.key];
               return (
                 <a
                   key={channel.key}
@@ -185,7 +120,7 @@ export function SupportFloatingWidget() {
         aria-label="Hỗ trợ trực tuyến"
         aria-expanded={open}
         title="Hỗ trợ trực tuyến"
-        className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-cyan-600 text-white shadow-lg shadow-cyan-600/30 ring-2 ring-white/80 transition-transform hover:scale-105 hover:bg-cyan-700 active:scale-95 md:h-13 md:w-13 dark:bg-cyan-400 dark:text-zinc-950 dark:shadow-cyan-400/25 dark:ring-zinc-950/80 dark:hover:bg-cyan-300"
+        className="flex h-13 w-13 cursor-pointer items-center justify-center rounded-full bg-cyan-600 text-white shadow-lg shadow-cyan-600/30 ring-2 ring-white/80 transition-transform hover:scale-105 hover:bg-cyan-700 active:scale-95 dark:bg-cyan-400 dark:text-zinc-950 dark:shadow-cyan-400/25 dark:ring-zinc-950/80 dark:hover:bg-cyan-300"
       >
         {open ? <X className="h-5 w-5" /> : <Headset className="h-5 w-5" />}
       </button>

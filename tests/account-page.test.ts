@@ -1,12 +1,46 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { Layout } from '../src/components/Layout.tsx';
+import { SupportFloatingWidget } from '../src/components/SupportFloatingWidget.tsx';
 import { formatVnd } from '../src/lib/format.ts';
+import { buildExternalSupportChannels, sanitizeSupportConfig } from '../src/lib/support.ts';
 import {
   AccountHub,
+  GuestAccountView,
   getUserInitials,
   summarizeAccountActivity,
 } from '../src/pages/AccountPage.tsx';
+
+const SAMPLE_SUPPORT = {
+  zaloUrl: 'https://zalo.me/0900000000',
+  telegramUrl: 'https://t.me/tiemdigital_support',
+  messengerUrl: 'https://m.me/tiemdigital',
+};
+
+describe('Support helpers', () => {
+  it('sanitizes unsafe protocols and builds valid external support channels', () => {
+    expect(
+      sanitizeSupportConfig({
+        zaloUrl: 'javascript:alert(1)',
+        telegramUrl: 'data:text/html,bad',
+        messengerUrl: 'https://m.me/tiemdigital',
+      }),
+    ).toEqual({
+      zaloUrl: '',
+      telegramUrl: '',
+      messengerUrl: 'https://m.me/tiemdigital',
+    });
+
+    const channels = buildExternalSupportChannels(SAMPLE_SUPPORT);
+    expect(channels.map((item) => item.key)).toEqual(['zalo', 'telegram', 'messenger']);
+    expect(channels.map((item) => item.href)).toEqual([
+      'https://zalo.me/0900000000',
+      'https://t.me/tiemdigital_support',
+      'https://m.me/tiemdigital',
+    ]);
+  });
+});
 
 describe('AccountPage helpers', () => {
   it('computes Vietnamese initials accurately with fallbacks', () => {
@@ -43,8 +77,8 @@ describe('AccountPage helpers', () => {
   });
 });
 
-describe('AccountHub SSR rendering', () => {
-  it('renders customer hub without admin entry or telegram chat id', () => {
+describe('AccountHub and GuestAccountView SSR rendering', () => {
+  it('renders customer hub without telegram notifications and with mobile support section', () => {
     const html = renderToStaticMarkup(
       createElement(AccountHub, {
         user: {
@@ -57,6 +91,7 @@ describe('AccountHub SSR rendering', () => {
         walletBalanceVnd: 250_000,
         refreshMe: vi.fn(async () => {}),
         signOut: vi.fn(async () => {}),
+        supportConfig: SAMPLE_SUPPORT,
       }),
     );
 
@@ -67,16 +102,29 @@ describe('AccountHub SSR rendering', () => {
     expect(html).toContain('href="/wallet"');
     expect(html).toContain('href="/orders"');
     expect(html).toContain('href="/tickets"');
-    expect(html).toContain('Chưa bật');
     expect(html).toContain('href="/api/hub/account"');
     expect(html).toContain('href="/legal/terms"');
     expect(html).toContain('href="/legal/privacy"');
     expect(html).toContain('href="/legal/warranty"');
     expect(html).toContain('Đăng xuất');
     expect(html).not.toContain('href="/admin"');
+
+    expect(html).not.toContain('Thông báo Telegram');
+    expect(html).not.toContain('Chưa bật');
+    expect(html).not.toContain('Đã bật');
+
+    expect(html).toContain('aria-label="Hỗ trợ trực tuyến"');
+    expect(html).toContain('md:hidden');
+    expect(html).toContain('Chat qua Zalo');
+    expect(html).toContain('Nhắn Telegram');
+    expect(html).toContain('Nhắn Messenger');
+    expect(html).toContain('Gửi Ticket hỗ trợ');
+    expect(html).toContain('href="https://zalo.me/0900000000"');
+    expect(html).toContain('href="https://t.me/tiemdigital_support"');
+    expect(html).toContain('href="https://m.me/tiemdigital"');
   });
 
-  it('renders admin banner and telegram chat id when configured', () => {
+  it('renders admin banner without exposing telegram chat id setting', () => {
     const html = renderToStaticMarkup(
       createElement(AccountHub, {
         user: {
@@ -89,12 +137,53 @@ describe('AccountHub SSR rendering', () => {
         walletBalanceVnd: 1_500_000,
         refreshMe: vi.fn(async () => {}),
         signOut: vi.fn(async () => {}),
+        supportConfig: SAMPLE_SUPPORT,
       }),
     );
 
     expect(html).toContain('Admin');
     expect(html).toContain('href="/admin"');
-    expect(html).toContain('Đã bật');
-    expect(html).toContain('987654321');
+    expect(html).not.toContain('Thông báo Telegram');
+    expect(html).not.toContain('Đã bật');
+    expect(html).not.toContain('987654321');
+  });
+
+  it('renders guest account view with login CTA, mobile support channels, appearance, and policies', () => {
+    const html = renderToStaticMarkup(
+      createElement(GuestAccountView, {
+        supportConfig: SAMPLE_SUPPORT,
+      }),
+    );
+
+    expect(html).toContain('href="/auth"');
+    expect(html).toContain('aria-label="Hỗ trợ trực tuyến"');
+    expect(html).toContain('md:hidden');
+    expect(html).toContain('Chat qua Zalo');
+    expect(html).toContain('Nhắn Telegram');
+    expect(html).toContain('Nhắn Messenger');
+    expect(html).toContain('Đăng nhập gửi Ticket');
+    expect(html).toContain('Giao diện');
+    expect(html).toContain('href="/legal/terms"');
+    expect(html).toContain('href="/legal/privacy"');
+    expect(html).toContain('href="/legal/warranty"');
+  });
+});
+
+describe('Layout and SupportFloatingWidget responsive behavior', () => {
+  it('omits mobile hamburger menu and points bottom account tab directly to /account', () => {
+    const html = renderToStaticMarkup(
+      createElement(Layout, null, createElement('div', null, 'Nội dung')),
+    );
+
+    expect(html).not.toContain('aria-label="Menu"');
+    expect(html).toContain('href="/account"');
+    expect(html).toContain('Tài khoản');
+  });
+
+  it('hides floating support widget on mobile and shows it from md breakpoint', () => {
+    const html = renderToStaticMarkup(createElement(SupportFloatingWidget));
+
+    expect(html).toContain('hidden flex-col items-end gap-2.5 md:flex');
+    expect(html).toContain('aria-label="Hỗ trợ trực tuyến"');
   });
 });
