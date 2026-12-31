@@ -3,7 +3,7 @@ import { ArrowLeft, CheckCircle2, QrCode, ShieldCheck, Wallet, XCircle } from 'l
 import { apiRequest, createRequestKey } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
 import { FULFILLMENT_LABELS, formatVnd, formatWarrantySummary } from '../lib/format.ts';
-import { Link, useRouter } from '../lib/router.tsx';
+import { buildCategoryPath, Link, useRouter } from '../lib/router.tsx';
 
 interface ProductVariant {
   id: string;
@@ -18,6 +18,7 @@ interface ProductVariant {
 
 interface ProductDetail {
   id: string;
+  categorySlug?: string;
   categoryName: string;
   slug: string;
   name: string;
@@ -157,7 +158,16 @@ export function ProductDetailPage({ slug }: { slug: string }) {
           Sản phẩm
         </Link>
         <span>/</span>
-        <span>{product.categoryName}</span>
+        {product.categorySlug ? (
+          <Link
+            to={buildCategoryPath(product.categorySlug)}
+            className="hover:text-zinc-900 dark:hover:text-zinc-100"
+          >
+            {product.categoryName}
+          </Link>
+        ) : (
+          <span>{product.categoryName}</span>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-3">

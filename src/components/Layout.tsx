@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext.tsx';
 import { formatVnd } from '../lib/format.ts';
-import { Link, useRouter } from '../lib/router.tsx';
+import { isStorefrontNavPath, Link, useRouter } from '../lib/router.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { SupportFloatingWidget } from './SupportFloatingWidget.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
@@ -41,7 +41,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       key: 'store',
       label: 'Cửa hàng',
       to: '/',
-      active: path === '/' || path.startsWith('/products/'),
+      active: isStorefrontNavPath(path),
       icon: Store,
     },
     {
@@ -77,7 +77,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               aria-label="Điều hướng chính"
               className="hidden items-center gap-1 rounded-full border border-zinc-200/80 bg-zinc-100/80 p-1 md:flex dark:border-white/10 dark:bg-white/[0.04]"
             >
-              <Link to="/" className={navLinkClass(path === '/' || path.startsWith('/products/'))}>
+              <Link to="/" className={navLinkClass(isStorefrontNavPath(path))}>
                 Sản phẩm
               </Link>
               {user && (

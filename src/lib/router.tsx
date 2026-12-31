@@ -1,4 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+export {
+  buildCategoryPath,
+  buildCategoryUrl,
+  isStorefrontNavPath,
+  matchRoute,
+} from './routeUtils.ts';
 
 interface RouterContextValue {
   path: string;
@@ -10,6 +16,7 @@ const RouterContext = createContext<RouterContextValue>({
   navigate: () => {},
 });
 
+/** Cung cấp trạng thái đường dẫn hiện tại và hàm điều hướng không tải lại trang. */
 export function RouterProvider({ children }: { children: React.ReactNode }) {
   const [path, setPath] = useState<string>(() => window.location.pathname || '/');
 
@@ -20,9 +27,10 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const navigate = useCallback((to: string, replace = false) => {
+    const current = `${window.location.pathname}${window.location.search}`;
     if (replace) {
       window.history.replaceState({}, '', to);
-    } else {
+    } else if (to !== current) {
       window.history.pushState({}, '', to);
     }
     setPath(to.split('?')[0] || '/');
@@ -32,20 +40,26 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
   return <RouterContext.Provider value={{ path, navigate }}>{children}</RouterContext.Provider>;
 }
 
+/** Đọc trạng thái đường dẫn và hàm điều hướng từ RouterContext. */
 export function useRouter() {
   return useContext(RouterContext);
 }
 
+/** Liên kết nội bộ dùng điều hướng phía client và hỗ trợ thuộc tính trợ năng. */
 export function Link({
   to,
   className,
   title,
+  'aria-current': ariaCurrent,
+  'aria-label': ariaLabel,
   children,
   onClick,
 }: {
   to: string;
   className?: string;
   title?: string;
+  'aria-current'?: React.AriaAttributes['aria-current'];
+  'aria-label'?: string;
   children: React.ReactNode;
   onClick?: () => void;
 }) {
@@ -55,6 +69,8 @@ export function Link({
       href={to}
       className={className}
       title={title}
+      aria-current={ariaCurrent}
+      aria-label={ariaLabel}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
@@ -65,19 +81,4 @@ export function Link({
       {children}
     </a>
   );
-}
-
-export function matchRoute(pattern: string, pathname: string): Record<string, string> | null {
-  const pParts = pattern.split('/').filter(Boolean);
-  const uParts = pathname.split('/').filter(Boolean);
-  if (pParts.length !== uParts.length) return null;
-  const params: Record<string, string> = {};
-  for (let i = 0; i < pParts.length; i += 1) {
-    if (pParts[i].startsWith(':')) {
-      params[pParts[i].slice(1)] = decodeURIComponent(uParts[i]);
-    } else if (pParts[i] !== uParts[i]) {
-      return null;
-    }
-  }
-  return params;
 }

@@ -46,7 +46,7 @@ function AdminRoutes({ path }: { path: string }) {
 }
 
 function StorefrontRoutes({ path }: { path: string }) {
-  if (path === '/') return <StorefrontPage />;
+  if (path === '/') return <StorefrontPage categorySlug="" />;
   if (path === '/auth') return <AuthPage />;
   if (path === '/account') return <AccountPage />;
   if (path === '/wallet') return <WalletPage />;
@@ -55,6 +55,9 @@ function StorefrontRoutes({ path }: { path: string }) {
   if (path === '/legal/terms') return <LegalPage section="terms" />;
   if (path === '/legal/privacy') return <LegalPage section="privacy" />;
   if (path === '/legal/warranty') return <LegalPage section="warranty" />;
+
+  const categoryMatch = matchRoute('/categories/:slug', path);
+  if (categoryMatch) return <StorefrontPage categorySlug={categoryMatch.slug} />;
 
   const productMatch = matchRoute('/products/:slug', path);
   if (productMatch) return <ProductDetailPage slug={productMatch.slug} />;
@@ -68,7 +71,7 @@ function StorefrontRoutes({ path }: { path: string }) {
   const ticketMatch = matchRoute('/tickets/:id', path);
   if (ticketMatch) return <TicketDetailPage ticketId={ticketMatch.id} />;
 
-  return <StorefrontPage />;
+  return <StorefrontPage categorySlug="" />;
 }
 
 function RouteSwitch() {
