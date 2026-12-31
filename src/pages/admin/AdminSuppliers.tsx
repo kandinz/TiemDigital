@@ -220,33 +220,45 @@ export function AdminSuppliers() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return suppliers.filter((s) => {
-      if (groupFilter && s.capabilityGroup !== groupFilter) return false;
-      if (keyFilter === 'configured' && !s.hasApiKey) return false;
-      if (keyFilter === 'missing' && s.hasApiKey) return false;
-      if (balanceFilter === 'positive') {
-        if (s.supportsBalance === false || s.lastSyncedAt === null || s.balanceVnd <= 0) return false;
-      } else if (balanceFilter === 'low') {
-        const isLow =
-          s.supportsBalance !== false &&
-          s.isActive &&
-          s.hasApiKey &&
-          s.lastSyncedAt !== null &&
-          s.balanceVnd < s.lowBalanceThresholdVnd;
-        if (!isLow) return false;
-      } else if (balanceFilter === 'error') {
-        if (!s.balanceError) return false;
-      } else if (balanceFilter === 'unsynced') {
-        if (s.supportsBalance === false || s.lastSyncedAt !== null) return false;
-      } else if (balanceFilter === 'unsupported') {
-        if (s.supportsBalance !== false) return false;
-      }
-      if (q) {
-        const hay = `${s.name} ${s.code} ${s.adapterKey} ${s.botUrl ?? ''} ${s.baseUrl}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    const balanceTier = (s: SupplierRow) =>
+      s.supportsBalance === false ? 2 : s.lastSyncedAt !== null ? 0 : 1;
+    return suppliers
+      .filter((s) => {
+        if (groupFilter && s.capabilityGroup !== groupFilter) return false;
+        if (keyFilter === 'configured' && !s.hasApiKey) return false;
+        if (keyFilter === 'missing' && s.hasApiKey) return false;
+        if (balanceFilter === 'positive') {
+          if (s.supportsBalance === false || s.lastSyncedAt === null || s.balanceVnd <= 0) return false;
+        } else if (balanceFilter === 'low') {
+          const isLow =
+            s.supportsBalance !== false &&
+            s.isActive &&
+            s.hasApiKey &&
+            s.lastSyncedAt !== null &&
+            s.balanceVnd < s.lowBalanceThresholdVnd;
+          if (!isLow) return false;
+        } else if (balanceFilter === 'error') {
+          if (!s.balanceError) return false;
+        } else if (balanceFilter === 'unsynced') {
+          if (s.supportsBalance === false || s.lastSyncedAt !== null) return false;
+        } else if (balanceFilter === 'unsupported') {
+          if (s.supportsBalance !== false) return false;
+        }
+        if (q) {
+          const hay = `${s.name} ${s.code} ${s.adapterKey} ${s.botUrl ?? ''} ${s.baseUrl}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const tierDiff = balanceTier(a) - balanceTier(b);
+        if (tierDiff !== 0) return tierDiff;
+        if (balanceTier(a) === 0 && b.balanceVnd !== a.balanceVnd) {
+          return b.balanceVnd - a.balanceVnd;
+        }
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return a.name.localeCompare(b.name, 'vi');
+      });
   }, [suppliers, search, groupFilter, keyFilter, balanceFilter]);
 
   const sorted = useTableSort(filtered, [

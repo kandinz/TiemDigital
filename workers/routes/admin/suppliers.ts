@@ -57,17 +57,14 @@ adminSupplierRoutes.get('/', async (c) => {
 
   const analyticsMap = new Map(analytics.map((a) => [a.supplierId, a]));
 
-  return c.json({
-    usdVndRate,
-    idrVndRate,
-    registeredAdapters: listRegisteredAdapters(),
-    suppliers: rawSuppliers.results.map((s) => {
+  const suppliers = rawSuppliers.results
+    .map((s) => {
       const stats = analyticsMap.get(String(s.id));
       const adapter = getSupplierAdapter(String(s.adapter_key));
       return {
         id: s.id,
         code: s.code,
-        name: s.name,
+        name: String(s.name),
         adapterKey: s.adapter_key,
         capabilityGroup: s.capability_group,
         baseUrl: s.base_url,
@@ -95,7 +92,24 @@ adminSupplierRoutes.get('/', async (c) => {
         recoveredVnd: stats?.recoveredVnd ?? 0,
         netWarrantyCostVnd: stats?.netWarrantyCostVnd ?? 0,
       };
-    }),
+    })
+    .sort((a, b) => {
+      const tier = (item: { supportsBalance: boolean; lastSyncedAt: unknown }) =>
+        item.supportsBalance ? (item.lastSyncedAt !== null ? 0 : 1) : 2;
+      const tierDiff = tier(a) - tier(b);
+      if (tierDiff !== 0) return tierDiff;
+      if (tier(a) === 0 && b.balanceVnd !== a.balanceVnd) {
+        return b.balanceVnd - a.balanceVnd;
+      }
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return a.name.localeCompare(b.name, 'vi');
+    });
+
+  return c.json({
+    usdVndRate,
+    idrVndRate,
+    registeredAdapters: listRegisteredAdapters(),
+    suppliers,
   });
 });
 

@@ -897,6 +897,14 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
     };
     expect(listJson.usdVndRate).toBe(25_500);
     expect(listJson.idrVndRate).toBe(1.65);
+    expect(listJson.suppliers.slice(0, 3).map((s) => s.code)).toEqual([
+      'storebat',
+      'bite',
+      'aitools',
+    ]);
+    expect(listJson.suppliers.findIndex((s) => s.code === 'chodaumoi')).toBeGreaterThan(
+      listJson.suppliers.findIndex((s) => s.code === 'aitools'),
+    );
 
     const aitools = listJson.suppliers.find((s) => s.code === 'aitools')!;
     const bite = listJson.suppliers.find((s) => s.code === 'bite')!;
