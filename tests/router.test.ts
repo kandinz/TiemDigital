@@ -3,6 +3,7 @@ import {
   buildCategoryPath,
   buildCategoryUrl,
   isAccountNavPath,
+  isFocusedCheckoutPath,
   isStorefrontNavPath,
   matchRoute,
 } from '../src/lib/routeUtils.ts';
@@ -60,5 +61,15 @@ describe('Category routing helpers', () => {
     expect(isAccountNavPath('/wallet')).toBe(false);
     expect(isAccountNavPath('/admin')).toBe(false);
     expect(isAccountNavPath('/accountant')).toBe(false);
+  });
+
+  it('detects focused checkout paths where mobile bottom tabs should hide', () => {
+    expect(isFocusedCheckoutPath('/products/canva')).toBe(true);
+    expect(isFocusedCheckoutPath('/pay/TD-123')).toBe(true);
+    expect(isFocusedCheckoutPath('/')).toBe(false);
+    expect(isFocusedCheckoutPath('/orders')).toBe(false);
+    expect(isFocusedCheckoutPath('/wallet')).toBe(false);
+    expect(isFocusedCheckoutPath('/account')).toBe(false);
+    expect(isFocusedCheckoutPath('/admin')).toBe(false);
   });
 });

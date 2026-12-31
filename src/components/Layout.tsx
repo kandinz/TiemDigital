@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext.tsx';
 import { formatVnd } from '../lib/format.ts';
-import { isAccountNavPath, isStorefrontNavPath, Link, useRouter } from '../lib/router.tsx';
+import { isAccountNavPath, isFocusedCheckoutPath, isStorefrontNavPath, Link, useRouter } from '../lib/router.tsx';
 import { AppSwitcher } from './AppSwitcher.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { SupportFloatingWidget } from './SupportFloatingWidget.tsx';
@@ -24,6 +24,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { user, walletBalanceVnd, signOut } = useAuth();
   const { path } = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const hideMobileBottomNav = isFocusedCheckoutPath(path);
 
   const handleSignOut = async () => {
     setMobileOpen(false);
@@ -247,40 +248,48 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 pt-4 pb-24 sm:px-6 sm:py-7 md:pb-7">{children}</main>
+      <main
+        className={`mx-auto w-full max-w-7xl flex-1 px-3.5 pt-4 sm:px-6 ${
+          hideMobileBottomNav ? 'pb-28 sm:py-7 sm:pb-28 lg:pb-8' : 'pb-24 sm:py-7 md:pb-7'
+        }`}
+      >
+        {children}
+      </main>
 
       <SupportFloatingWidget />
 
-      <nav
-        aria-label="Điều hướng di động"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/90 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden dark:border-zinc-800/90 dark:bg-zinc-950/95"
-      >
-        <div className="grid grid-cols-4">
-          {bottomTabs.map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <Link
-                key={tab.key}
-                to={tab.to}
-                className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
-                  tab.active
-                    ? 'text-cyan-600 dark:text-cyan-400'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                }`}
-              >
-                {tab.active && (
-                  <span
-                    aria-hidden
-                    className="absolute top-0 h-0.5 w-6 rounded-full bg-cyan-500 dark:bg-cyan-400"
-                  />
-                )}
-                <Icon className="h-5 w-5" />
-                <span>{tab.label}</span>
-              </Link>
-            );
-          })}
-        </div>
-      </nav>
+      {!hideMobileBottomNav && (
+        <nav
+          aria-label="Điều hướng di động"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/90 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden dark:border-zinc-800/90 dark:bg-zinc-950/95"
+        >
+          <div className="grid grid-cols-4">
+            {bottomTabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <Link
+                  key={tab.key}
+                  to={tab.to}
+                  className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                    tab.active
+                      ? 'text-cyan-600 dark:text-cyan-400'
+                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {tab.active && (
+                    <span
+                      aria-hidden
+                      className="absolute top-0 h-0.5 w-6 rounded-full bg-cyan-500 dark:bg-cyan-400"
+                    />
+                  )}
+                  <Icon className="h-5 w-5" />
+                  <span>{tab.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

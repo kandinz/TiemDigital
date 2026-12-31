@@ -3,6 +3,7 @@ export {
   buildCategoryPath,
   buildCategoryUrl,
   isAccountNavPath,
+  isFocusedCheckoutPath,
   isStorefrontNavPath,
   matchRoute,
 } from './routeUtils.ts';

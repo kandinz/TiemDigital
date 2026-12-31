@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { Wallet, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Wallet } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
+import { parseWalletTopupQuery } from '../lib/checkoutUtils.ts';
 import { LEDGER_TYPE_LABELS, formatDateTime, formatVnd } from '../lib/format.ts';
+import { consumeTopupReturnPath, peekTopupReturnPath } from '../lib/returnPath.ts';
 import { useRouter } from '../lib/router.tsx';
 
 interface LedgerEntry {
@@ -15,7 +17,9 @@ interface LedgerEntry {
   createdAt: number;
 }
 
-/** Trang ví cá nhân hiển thị số dư, tạo mã nạp VietQR và sổ cái bất biến. */
+const TOPUP_PRESETS = [20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000];
+
+/** Trang ví cá nhân hiển thị số dư, gợi ý nạp nhanh từ luồng mua hàng và sổ cái bất biến. */
 export function WalletPage() {
   const { user, refreshMe } = useAuth();
   const { navigate } = useRouter();
@@ -28,6 +32,11 @@ export function WalletPage() {
   const [amountInput, setAmountInput] = useState('100000');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [returnToPath, setReturnToPath] = useState<string | null>(() => {
+    const query = parseWalletTopupQuery(window.location.search);
+    return query.returnTo ?? peekTopupReturnPath();
+  });
+  const queryAppliedRef = useRef(false);
 
   useEffect(() => {
     if (!user) return;
@@ -41,6 +50,16 @@ export function WalletPage() {
       setMinTopup(res.minTopupVnd);
       setMaxTopup(res.maxTopupVnd);
       setPolicyNote(res.policyNote);
+
+      if (!queryAppliedRef.current) {
+        queryAppliedRef.current = true;
+        const query = parseWalletTopupQuery(window.location.search);
+        if (query.amount !== null) {
+          const clamped = Math.min(res.maxTopupVnd, Math.max(res.minTopupVnd, query.amount));
+          setAmountInput(String(clamped));
+        }
+        setReturnToPath(query.returnTo ?? peekTopupReturnPath());
+      }
     });
     void refreshMe();
   }, [user, refreshMe]);
@@ -52,6 +71,19 @@ export function WalletPage() {
       setEntries(res.entries),
     );
   }, [user, filterType]);
+
+  const parsedAmountVnd = Number(amountInput.replace(/\D/g, ''));
+  const hasValidPreview = Number.isInteger(parsedAmountVnd) && parsedAmountVnd > 0;
+  const visiblePresets = TOPUP_PRESETS.filter((preset) => preset >= minTopup && preset <= maxTopup);
+
+  const handleReturnToProduct = () => {
+    const stored = consumeTopupReturnPath();
+    const target = returnToPath ?? stored;
+    if (target) {
+      setReturnToPath(null);
+      navigate(target);
+    }
+  };
 
   const handleTopup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,7 +111,11 @@ export function WalletPage() {
     return (
       <div className="card-surface mx-auto max-w-md space-y-3 p-8 text-center">
         <p className="text-sm text-zinc-500 dark:text-zinc-400">Vui lòng đăng nhập để xem số dư ví.</p>
-        <button type="button" onClick={() => navigate('/auth')} className="btn-primary cursor-pointer px-5 py-2.5 text-sm">
+        <button
+          type="button"
+          onClick={() => navigate('/auth')}
+          className="btn-primary cursor-pointer px-5 py-2.5 text-sm"
+        >
           Đăng nhập
         </button>
       </div>
@@ -87,8 +123,24 @@ export function WalletPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+    <div className="space-y-5 sm:space-y-6">
+      {returnToPath && (
+        <div className="flex flex-col gap-2.5 rounded-2xl border border-cyan-500/25 bg-cyan-500/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-cyan-400/25 dark:bg-cyan-400/10">
+          <p className="text-xs leading-relaxed text-cyan-900 dark:text-cyan-100">
+            Sau khi nạp ví xong, bạn có thể quay lại sản phẩm đang chọn để thanh toán ngay.
+          </p>
+          <button
+            type="button"
+            onClick={handleReturnToProduct}
+            className="btn-secondary inline-flex min-h-[38px] shrink-0 cursor-pointer items-center justify-center gap-1.5 px-3.5 text-xs font-semibold text-cyan-700 dark:text-cyan-300"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Quay lại sản phẩm
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-3">
         <div className="hero-glow card-surface flex flex-col justify-between space-y-4 p-4 sm:p-6">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
             <Wallet className="h-4 w-4" /> Số dư khả dụng
@@ -102,12 +154,15 @@ export function WalletPage() {
         <form onSubmit={handleTopup} className="card-surface space-y-4 p-4 sm:p-6 lg:col-span-2">
           <h1 className="text-lg font-bold text-zinc-950 dark:text-zinc-50">Nạp tiền qua VietQR</h1>
           <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
-            {[50_000, 100_000, 200_000, 500_000, 1_000_000].map((preset) => (
+            {visiblePresets.map((preset) => (
               <button
                 key={preset}
                 type="button"
-                onClick={() => setAmountInput(String(preset))}
-                className={`font-price min-h-[40px] cursor-pointer rounded-xl border px-2 py-1.5 text-xs font-semibold transition-colors sm:px-3 ${
+                onClick={() => {
+                  setAmountInput(String(preset));
+                  setError(null);
+                }}
+                className={`font-price min-h-[42px] cursor-pointer rounded-xl border px-2 py-1.5 text-xs font-semibold transition-colors sm:px-3.5 ${
                   amountInput === String(preset)
                     ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:border-cyan-400 dark:bg-cyan-400/15 dark:text-cyan-300'
                     : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'
@@ -117,18 +172,35 @@ export function WalletPage() {
               </button>
             ))}
           </div>
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <input
-              type="text"
-              inputMode="numeric"
-              value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value)}
-              placeholder="Nhập số tiền (VNĐ)"
-              className="input-field font-price h-11"
-            />
-            <button type="submit" disabled={submitting} className="btn-primary min-h-[44px] cursor-pointer whitespace-nowrap px-5 py-2.5 text-sm">
-              {submitting ? 'Đang tạo QR...' : 'Tạo mã nạp QR'}
-            </button>
+          <div className="space-y-1.5">
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <input
+                type="text"
+                inputMode="numeric"
+                value={amountInput}
+                onChange={(e) => {
+                  setAmountInput(e.target.value);
+                  setError(null);
+                }}
+                placeholder="Nhập số tiền (VNĐ)"
+                className="input-field font-price h-11"
+              />
+              <button
+                type="submit"
+                disabled={submitting}
+                className="btn-primary min-h-[44px] cursor-pointer whitespace-nowrap px-5 py-2.5 text-sm"
+              >
+                {submitting ? 'Đang tạo QR...' : 'Tạo mã nạp QR'}
+              </button>
+            </div>
+            {hasValidPreview && (
+              <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                Số tiền nạp:{' '}
+                <strong className="font-price text-cyan-700 dark:text-cyan-300">
+                  = {formatVnd(parsedAmountVnd)}
+                </strong>
+              </div>
+            )}
           </div>
           <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
             Hạn mức mỗi lần nạp: <span className="font-price">{formatVnd(minTopup)}</span> –{' '}
@@ -144,7 +216,9 @@ export function WalletPage() {
 
       <section className="card-surface overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-zinc-200/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:border-zinc-800/80">
-          <h2 className="text-base font-bold text-zinc-950 dark:text-zinc-100">Sổ cái giao dịch (bất biến)</h2>
+          <h2 className="text-base font-bold text-zinc-950 dark:text-zinc-100">
+            Sổ cái giao dịch (bất biến)
+          </h2>
           <select
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}

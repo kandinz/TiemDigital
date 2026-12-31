@@ -35,6 +35,11 @@ export function isAccountNavPath(pathname: string): boolean {
   );
 }
 
+/** Xác định đường dẫn đang ở luồng mua hàng/thanh toán tập trung cần ẩn thanh tab đáy trên di động. */
+export function isFocusedCheckoutPath(pathname: string): boolean {
+  return pathname.startsWith('/products/') || pathname.startsWith('/pay/');
+}
+
 /** So khớp mẫu đường dẫn có tham số động và giải mã an toàn giá trị trên URL. */
 export function matchRoute(pattern: string, pathname: string): Record<string, string> | null {
   const pParts = pattern.split('/').filter(Boolean);

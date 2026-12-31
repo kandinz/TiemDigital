@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { Layout } from './components/Layout.tsx';
 import { Toaster } from './components/Toaster.tsx';
-import { AuthProvider } from './lib/authContext.tsx';
+import { AuthProvider, useAuth } from './lib/authContext.tsx';
+import { consumeReturnPath } from './lib/returnPath.ts';
 import { RouterProvider, matchRoute, useRouter } from './lib/router.tsx';
 import { ThemeProvider } from './lib/themeContext.tsx';
 import { AccountPage } from './pages/AccountPage.tsx';
@@ -75,7 +77,18 @@ function StorefrontRoutes({ path }: { path: string }) {
 }
 
 function RouteSwitch() {
-  const { path } = useRouter();
+  const { path, navigate } = useRouter();
+  const { user, loading } = useAuth();
+
+  useEffect(() => {
+    if (!loading && user && path === '/') {
+      const returnPath = consumeReturnPath();
+      if (returnPath) {
+        navigate(returnPath, true);
+      }
+    }
+  }, [loading, user, path, navigate]);
+
   if (path === '/admin' || path.startsWith('/admin/')) {
     return (
       <AdminLayout>

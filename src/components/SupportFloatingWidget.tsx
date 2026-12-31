@@ -72,9 +72,11 @@ export function SupportFloatingWidget() {
     };
   }, [open]);
 
-  const mobileBottomClass = path.startsWith('/products/')
-    ? 'bottom-[calc(8.75rem+env(safe-area-inset-bottom))]'
-    : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]';
+  const positionClass = path.startsWith('/products/')
+    ? 'right-3.5 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-6'
+    : path.startsWith('/pay/')
+      ? 'right-3.5 bottom-[calc(1rem+env(safe-area-inset-bottom))] md:right-6 md:bottom-6'
+      : 'right-3.5 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:right-6 md:bottom-6';
 
   const externalChannels = [
     support.zaloUrl
@@ -112,7 +114,7 @@ export function SupportFloatingWidget() {
   return (
     <div
       ref={containerRef}
-      className={`fixed right-3.5 z-40 flex flex-col items-end gap-2.5 md:right-6 md:bottom-6 ${mobileBottomClass}`}
+      className={`fixed z-40 flex flex-col items-end gap-2.5 ${positionClass}`}
     >
       {open && (
         <div
@@ -183,7 +185,7 @@ export function SupportFloatingWidget() {
         aria-label="Hỗ trợ trực tuyến"
         aria-expanded={open}
         title="Hỗ trợ trực tuyến"
-        className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-cyan-600 text-white shadow-lg shadow-cyan-600/30 ring-2 ring-white/80 transition-transform hover:scale-105 hover:bg-cyan-700 active:scale-95 md:h-13 md:w-13 dark:bg-cyan-400 dark:text-zinc-950 dark:shadow-cyan-400/25 dark:ring-zinc-950/80 dark:hover:bg-cyan-300"
+        className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-cyan-600 text-white shadow-lg shadow-cyan-600/30 ring-2 ring-white/80 transition-transform hover:scale-105 hover:bg-cyan-700 active:scale-95 md:h-13 md:w-13 dark:bg-cyan-400 dark:text-zinc-950 dark:shadow-cyan-400/25 dark:ring-zinc-950/80 dark:hover:bg-cyan-300"
       >
         {open ? <X className="h-5 w-5" /> : <Headset className="h-5 w-5" />}
       </button>

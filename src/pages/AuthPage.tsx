@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { ShieldCheck, Zap, LifeBuoy } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { useAuth } from '../lib/authContext.tsx';
+import { consumeReturnPath, peekReturnPath } from '../lib/returnPath.ts';
 import { useRouter } from '../lib/router.tsx';
 
 const SIGN_IN_ERRORS: Record<string, string> = {
@@ -14,10 +15,11 @@ const SIGN_IN_ERRORS: Record<string, string> = {
 export function AuthPage() {
   const { user } = useAuth();
   const { navigate } = useRouter();
+  const pendingReturnPath = peekReturnPath();
   const error = SIGN_IN_ERRORS[new URLSearchParams(window.location.search).get('error') ?? ''];
 
   useEffect(() => {
-    if (user) navigate('/', true);
+    if (user) navigate(consumeReturnPath() ?? '/', true);
   }, [user, navigate]);
 
   return (
@@ -34,6 +36,11 @@ export function AuthPage() {
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
             Một tài khoản duy nhất dùng chung cho Tiệm Digital và Tiệm Digital Flow.
           </p>
+          {pendingReturnPath && (
+            <p className="rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3 py-2 text-xs font-medium text-cyan-800 dark:border-cyan-400/25 dark:bg-cyan-400/10 dark:text-cyan-200">
+              Đăng nhập xong hệ thống sẽ đưa bạn quay lại sản phẩm đang chọn.
+            </p>
+          )}
         </div>
 
         {error && (

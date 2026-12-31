@@ -20,6 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
+import { copyTextToClipboard } from '../lib/clipboard.ts';
 import { formatVnd, formatWarrantySummary, isSvgLogoUrl } from '../lib/format.ts';
 import { buildCategoryPath, buildCategoryUrl, Link, useRouter } from '../lib/router.tsx';
 import { showError, showToast } from '../lib/toast.ts';
@@ -80,27 +81,6 @@ function normalizeVietnamese(value: string): string {
     .replace(/đ/g, 'd')
     .replace(/Đ/g, 'd')
     .toLowerCase();
-}
-
-/** Sao chép văn bản vào clipboard với cơ chế dự phòng khi Clipboard API không khả dụng. */
-async function copyTextToClipboard(text: string): Promise<void> {
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.focus();
-  textarea.select();
-  const ok = document.execCommand('copy');
-  document.body.removeChild(textarea);
-  if (!ok) {
-    throw new Error('Không thể sao chép link danh mục.');
-  }
 }
 
 /** Chọn biểu tượng và tông màu dịu mắt tương ứng với từng danh mục sản phẩm. */
