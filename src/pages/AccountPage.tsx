@@ -12,14 +12,12 @@ import {
   LogOut,
   MessageCircle,
   MessagesSquare,
-  Moon,
   Package,
   Pencil,
   Plus,
   Send,
   Shield,
   ShieldCheck,
-  Sun,
   User,
   Wallet,
 } from 'lucide-react';
@@ -34,7 +32,6 @@ import {
   type ExternalSupportChannel,
   type SupportConfig,
 } from '../lib/support.ts';
-import { useTheme } from '../lib/themeContext.tsx';
 import { showError, showToast } from '../lib/toast.ts';
 
 export interface AccountActivitySummary {
@@ -120,66 +117,6 @@ async function copyTextToClipboard(text: string): Promise<void> {
   if (!ok) {
     throw new Error('Không thể sao chép tên đăng nhập.');
   }
-}
-
-/** Nhóm chọn giao diện sáng/tối dạng nút chuyển đoạn gọn gàng. */
-function AppearanceSection() {
-  const { theme, setTheme } = useTheme();
-  const isDark = theme === 'dark';
-
-  return (
-    <section className="space-y-2">
-      <h2 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-        Giao diện &amp; Hiển thị
-      </h2>
-      <div className="card-surface flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300">
-            {isDark ? <Moon className="h-4.5 w-4.5" /> : <Sun className="h-4.5 w-4.5" />}
-          </span>
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">Giao diện</div>
-            <div className="text-xs text-zinc-500 dark:text-zinc-400">
-              {isDark ? 'Nền tối' : 'Nền sáng'}
-            </div>
-          </div>
-        </div>
-
-        <div
-          role="group"
-          aria-label="Chọn giao diện hiển thị"
-          className="inline-grid grid-cols-2 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800/90"
-        >
-          <button
-            type="button"
-            aria-pressed={!isDark}
-            onClick={() => setTheme('light')}
-            className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 ${
-              !isDark
-                ? 'bg-white text-zinc-950 shadow-sm dark:bg-zinc-950 dark:text-cyan-300'
-                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
-            }`}
-          >
-            <Sun className="h-3.5 w-3.5" />
-            Sáng
-          </button>
-          <button
-            type="button"
-            aria-pressed={isDark}
-            onClick={() => setTheme('dark')}
-            className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 ${
-              isDark
-                ? 'bg-white text-zinc-950 shadow-sm dark:bg-zinc-950 dark:text-cyan-300'
-                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
-            }`}
-          >
-            <Moon className="h-3.5 w-3.5" />
-            Tối
-          </button>
-        </div>
-      </div>
-    </section>
-  );
 }
 
 /** Nhóm liên kết điều khoản, bảo mật và chính sách bảo hành dạng danh sách bo góc. */
@@ -315,7 +252,7 @@ function AccountSkeleton() {
   );
 }
 
-/** Giao diện tab tài khoản khi khách chưa đăng nhập, vẫn cho liên hệ hỗ trợ, đổi giao diện và xem chính sách. */
+/** Giao diện tab tài khoản khi khách chưa đăng nhập, vẫn cho liên hệ hỗ trợ và xem chính sách. */
 export function GuestAccountView({ supportConfig }: { supportConfig?: SupportConfig }) {
   return (
     <div className="mx-auto max-w-2xl space-y-4 sm:space-y-5">
@@ -341,13 +278,12 @@ export function GuestAccountView({ supportConfig }: { supportConfig?: SupportCon
       </section>
 
       <SupportSection isLoggedIn={false} supportConfig={supportConfig} />
-      <AppearanceSection />
       <PoliciesSection />
     </div>
   );
 }
 
-/** Trang tài khoản cá nhân kết nối Hub đổi mật khẩu và tùy chọn giao diện sáng/tối. */
+/** Trang tài khoản cá nhân kết nối Hub đổi mật khẩu, kênh hỗ trợ mobile và chính sách. */
 export function AccountPage() {
   const { user, loading, walletBalanceVnd, refreshMe, signOut } = useAuth();
 
@@ -684,7 +620,6 @@ export function AccountHub({
       </section>
 
       <SupportSection isLoggedIn supportConfig={supportConfig} />
-      <AppearanceSection />
       <PoliciesSection />
 
       <div className="space-y-3 pt-1">

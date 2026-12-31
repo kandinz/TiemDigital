@@ -112,6 +112,8 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
     expect(html).not.toContain('Thông báo Telegram');
     expect(html).not.toContain('Chưa bật');
     expect(html).not.toContain('Đã bật');
+    expect(html).not.toContain('Giao diện &amp; Hiển thị');
+    expect(html).not.toContain('Chọn giao diện hiển thị');
 
     expect(html).toContain('aria-label="Hỗ trợ trực tuyến"');
     expect(html).toContain('md:hidden');
@@ -148,7 +150,7 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
     expect(html).not.toContain('987654321');
   });
 
-  it('renders guest account view with login CTA, mobile support channels, appearance, and policies', () => {
+  it('renders guest account view with login CTA, mobile support channels, and policies', () => {
     const html = renderToStaticMarkup(
       createElement(GuestAccountView, {
         supportConfig: SAMPLE_SUPPORT,
@@ -162,7 +164,8 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
     expect(html).toContain('Nhắn Telegram');
     expect(html).toContain('Nhắn Messenger');
     expect(html).toContain('Đăng nhập gửi Ticket');
-    expect(html).toContain('Giao diện');
+    expect(html).not.toContain('Giao diện &amp; Hiển thị');
+    expect(html).not.toContain('Chọn giao diện hiển thị');
     expect(html).toContain('href="/legal/terms"');
     expect(html).toContain('href="/legal/privacy"');
     expect(html).toContain('href="/legal/warranty"');
