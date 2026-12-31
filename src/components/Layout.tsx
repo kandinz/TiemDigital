@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext.tsx';
 import { formatVnd } from '../lib/format.ts';
-import { isStorefrontNavPath, Link, useRouter } from '../lib/router.tsx';
+import { isAccountNavPath, isStorefrontNavPath, Link, useRouter } from '../lib/router.tsx';
+import { AppSwitcher } from './AppSwitcher.tsx';
 import { BrandLogo } from './BrandLogo.tsx';
 import { SupportFloatingWidget } from './SupportFloatingWidget.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
@@ -30,7 +31,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   };
 
   const navLinkClass = (active: boolean) =>
-    `inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+    `inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium transition-colors lg:px-3.5 ${
       active
         ? 'bg-zinc-900 text-white shadow-sm dark:bg-white/14 dark:text-white'
         : 'text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-zinc-100'
@@ -62,7 +63,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       key: 'account',
       label: 'Tài khoản',
       to: user ? '/account' : '/auth',
-      active: path.startsWith('/account') || path.startsWith('/auth') || path.startsWith('/tickets'),
+      active: isAccountNavPath(path),
       icon: User,
     },
   ];
@@ -71,8 +72,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-dvh flex-col bg-slate-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-100">
       <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/85 pt-[env(safe-area-inset-top)] backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-950/85">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3.5 sm:h-16 sm:gap-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-4 lg:gap-6">
-            <BrandLogo />
+          <div className="flex min-w-0 items-center gap-2.5 lg:gap-5">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <BrandLogo />
+              <span
+                aria-hidden
+                className="hidden h-5 w-px shrink-0 bg-zinc-200 sm:block dark:bg-zinc-800"
+              />
+              <AppSwitcher
+                onOpenChange={(isOpen) => {
+                  if (isOpen) setMobileOpen(false);
+                }}
+              />
+            </div>
             <nav
               aria-label="Điều hướng chính"
               className="hidden items-center gap-1 rounded-full border border-zinc-200/80 bg-zinc-100/80 p-1 md:flex dark:border-white/10 dark:bg-white/[0.04]"
@@ -119,7 +131,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   title="Tài khoản"
                 >
                   <User className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
-                  <span className="max-w-[110px] truncate">{user.username || user.name}</span>
+                  <span className="hidden max-w-[110px] truncate lg:inline">{user.username || user.name}</span>
                 </Link>
                 <button
                   type="button"

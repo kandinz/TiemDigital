@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCategoryPath,
   buildCategoryUrl,
+  isAccountNavPath,
   isStorefrontNavPath,
   matchRoute,
 } from '../src/lib/routeUtils.ts';
@@ -43,5 +44,21 @@ describe('Category routing helpers', () => {
     expect(isStorefrontNavPath('/orders')).toBe(false);
     expect(isStorefrontNavPath('/admin/categories')).toBe(false);
     expect(isStorefrontNavPath('/tickets')).toBe(false);
+  });
+
+  it('detects account navigation paths accurately', () => {
+    expect(isAccountNavPath('/account')).toBe(true);
+    expect(isAccountNavPath('/account/profile')).toBe(true);
+    expect(isAccountNavPath('/auth')).toBe(true);
+    expect(isAccountNavPath('/tickets')).toBe(true);
+    expect(isAccountNavPath('/tickets/abc')).toBe(true);
+    expect(isAccountNavPath('/legal/terms')).toBe(true);
+    expect(isAccountNavPath('/legal/privacy')).toBe(true);
+    expect(isAccountNavPath('/legal/warranty')).toBe(true);
+    expect(isAccountNavPath('/')).toBe(false);
+    expect(isAccountNavPath('/orders')).toBe(false);
+    expect(isAccountNavPath('/wallet')).toBe(false);
+    expect(isAccountNavPath('/admin')).toBe(false);
+    expect(isAccountNavPath('/accountant')).toBe(false);
   });
 });

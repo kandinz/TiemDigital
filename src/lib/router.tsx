@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 export {
   buildCategoryPath,
   buildCategoryUrl,
+  isAccountNavPath,
   isStorefrontNavPath,
   matchRoute,
 } from './routeUtils.ts';
@@ -50,6 +51,7 @@ export function Link({
   to,
   className,
   title,
+  role,
   'aria-current': ariaCurrent,
   'aria-label': ariaLabel,
   children,
@@ -58,6 +60,7 @@ export function Link({
   to: string;
   className?: string;
   title?: string;
+  role?: React.AriaRole;
   'aria-current'?: React.AriaAttributes['aria-current'];
   'aria-label'?: string;
   children: React.ReactNode;
@@ -69,6 +72,7 @@ export function Link({
       href={to}
       className={className}
       title={title}
+      role={role}
       aria-current={ariaCurrent}
       aria-label={ariaLabel}
       onClick={(e) => {

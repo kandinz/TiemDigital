@@ -21,6 +21,20 @@ export function isStorefrontNavPath(pathname: string): boolean {
   );
 }
 
+/** Xác định đường dẫn hiện tại có thuộc khu vực tài khoản, đăng nhập, ticket hoặc chính sách hay không. */
+export function isAccountNavPath(pathname: string): boolean {
+  return (
+    pathname === '/account' ||
+    pathname.startsWith('/account/') ||
+    pathname === '/auth' ||
+    pathname.startsWith('/auth/') ||
+    pathname === '/tickets' ||
+    pathname.startsWith('/tickets/') ||
+    pathname === '/legal' ||
+    pathname.startsWith('/legal/')
+  );
+}
+
 /** So khớp mẫu đường dẫn có tham số động và giải mã an toàn giá trị trên URL. */
 export function matchRoute(pattern: string, pathname: string): Record<string, string> | null {
   const pParts = pattern.split('/').filter(Boolean);
