@@ -85,6 +85,7 @@ Nội dung `POST /orders`:
 | Endpoint | Việc làm |
 | --- | --- |
 | `GET /payments/intents/:id` | Trạng thái một phiếu chuyển khoản; trang chờ thanh toán hỏi mỗi 3 giây (1 giây khi đã nhận tiền nhưng đơn đang giao). Khi quá `expiresAt`, API cập nhật phiếu thành `expired` và tự hủy đơn `pending_payment` chưa trả tương ứng. Với đơn đã khớp tiền, API tự giao dự phòng nếu còn `fulfillment_due = 1` và trả thêm `orderStatus`, `fulfillmentReady` |
+| `GET /payments/intents/:id/qr` | Proxy ảnh mã VietQR cùng nguồn (SVG hoặc PNG) của phiếu chuyển khoản cho chủ phiếu hoặc admin, tránh lỗi CORS khi tải ảnh QR về thiết bị |
 | `GET /wallet` | Số dư và hạn mức nạp |
 | `GET /wallet/ledger?type=&limit=&offset=` | Lịch sử ví, tối đa 200 dòng mỗi lần |
 | `POST /wallet/topup` | Tạo phiếu nạp ví với `amountVnd` |

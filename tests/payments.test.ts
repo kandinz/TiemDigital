@@ -101,7 +101,7 @@ describe('Bank transfers through the shared hub', () => {
         payableVnd: reserved.amount,
         discountVnd: bought.totalVnd - reserved.amount,
         accountNumber: '0123452867',
-        qrUrl: `https://img.vietqr.io/image/970428-0123452867-qr_only.png?amount=${reserved.amount}`,
+        qrUrl: `https://img.vietqr.io/image/970428-0123452867-qr_only.svg?amount=${reserved.amount}`,
       },
     });
     expect(viewBody.paymentIntent.qrUrl).not.toContain('addInfo');
@@ -148,7 +148,7 @@ describe('Bank transfers through the shared hub', () => {
     };
     expect(intent.payableVnd).toBeLessThan(100_000);
     expect(intent.qrUrl).toBe(
-      `https://img.vietqr.io/image/970428-0123452867-qr_only.png?amount=${intent.payableVnd}`,
+      `https://img.vietqr.io/image/970428-0123452867-qr_only.svg?amount=${intent.payableVnd}`,
     );
     expect(intent.qrUrl).not.toContain('addInfo');
     const event = eventFor(intent);
@@ -164,7 +164,7 @@ describe('Bank transfers through the shared hub', () => {
       .bind(legacyUrl, bought.paymentIntent.id)
       .run();
 
-    const expectedQrUrl = `https://img.vietqr.io/image/970428-0123452867-qr_only.png?amount=${bought.paymentIntent.payableVnd}`;
+    const expectedQrUrl = `https://img.vietqr.io/image/970428-0123452867-qr_only.svg?amount=${bought.paymentIntent.payableVnd}`;
 
     const intentBody = (await (await browser.send(`/api/payments/intents/${bought.paymentIntent.id}`)).json()) as {
       paymentIntent: { qrUrl: string };
@@ -177,6 +177,87 @@ describe('Bank transfers through the shared hub', () => {
     };
     expect(orderBody.order.paymentIntent.qrUrl).toBe(expectedQrUrl);
     expect(orderBody.order.paymentIntent.qrUrl).not.toContain('addInfo');
+  });
+
+  it('proxies VietQR SVG and PNG for owner and admin with strict headers', async () => {
+    const svgBody = '<svg xmlns="http://www.w3.org/2000/svg" width="490" height="490"></svg>';
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    let upstreamMode: 'svg' | 'png' = 'svg';
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://img.vietqr.io/')) {
+        if (upstreamMode === 'svg') {
+          return new Response(svgBody, {
+            status: 200,
+            headers: { 'Content-Type': 'image/svg+xml; charset=utf-8' },
+          });
+        }
+        return new Response(pngBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
+      return hub.fetch(input, init);
+    });
+
+    const bought = await buy('qr_proxy_owner');
+    const ownerRes = await browser.send(`/api/payments/intents/${bought.paymentIntent.id}/qr`);
+    expect(ownerRes.status).toBe(200);
+    expect(ownerRes.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+    expect(ownerRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(ownerRes.headers.get('content-security-policy')).toContain("script-src 'none'");
+    expect(await ownerRes.text()).toBe(svgBody);
+
+    hub.addUser('boss', { role: 'admin' });
+    const admin = new Browser(ctx);
+    await admin.signIn(hub, 'boss');
+    upstreamMode = 'png';
+    const adminRes = await admin.send(`/api/payments/intents/${bought.paymentIntent.id}/qr`);
+    expect(adminRes.status).toBe(200);
+    expect(adminRes.headers.get('content-type')).toBe('image/png');
+    expect(adminRes.headers.get('content-security-policy')).toBeNull();
+    expect(new Uint8Array(await adminRes.arrayBuffer())).toEqual(pngBytes);
+  });
+
+  it('enforces auth and ownership on VietQR proxy endpoint', async () => {
+    const bought = await buy('qr_proxy_auth');
+
+    const unauth = await send(ctx, `/api/payments/intents/${bought.paymentIntent.id}/qr`);
+    expect(unauth.status).toBe(401);
+
+    const missing = await browser.send('/api/payments/intents/TD-DOESNOTEXIST/qr');
+    expect(missing.status).toBe(404);
+
+    hub.addUser('u2');
+    const other = new Browser(ctx);
+    await other.signIn(hub, 'u2');
+    const forbidden = await other.send(`/api/payments/intents/${bought.paymentIntent.id}/qr`);
+    expect(forbidden.status).toBe(403);
+  });
+
+  it('returns 502 from VietQR proxy when upstream fails or returns invalid content type', async () => {
+    let mode: 'http500' | 'throw' | 'html' = 'http500';
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://img.vietqr.io/')) {
+        if (mode === 'http500') return new Response('err', { status: 500 });
+        if (mode === 'throw') throw new TypeError('network down');
+        return new Response('<html>bad</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+      return hub.fetch(input, init);
+    });
+
+    const bought = await buy('qr_proxy_502');
+    expect((await browser.send(`/api/payments/intents/${bought.paymentIntent.id}/qr`)).status).toBe(502);
+
+    mode = 'throw';
+    expect((await browser.send(`/api/payments/intents/${bought.paymentIntent.id}/qr`)).status).toBe(502);
+
+    mode = 'html';
+    expect((await browser.send(`/api/payments/intents/${bought.paymentIntent.id}/qr`)).status).toBe(502);
   });
 
   it('puts a second transfer for the same order into the wallet, even when both arrive together', async () => {

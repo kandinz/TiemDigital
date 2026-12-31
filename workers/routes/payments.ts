@@ -14,6 +14,67 @@ const LATE_NOTICE_MS = 60 * 60 * 1000;
 
 export const paymentRoutes = new Hono<AppEnv>();
 
+/** Chọn Content-Type ảnh hợp lệ từ phản hồi VietQR để chặn dữ liệu HTML hoặc định dạng lạ. */
+function resolveAllowedQrContentType(rawContentType: string | null): string | null {
+  const mime = (rawContentType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime === 'image/svg+xml') return 'image/svg+xml; charset=utf-8';
+  if (mime === 'image/png') return 'image/png';
+  if (mime === 'image/jpeg' || mime === 'image/jpg') return 'image/jpeg';
+  if (mime === 'image/webp') return 'image/webp';
+  return null;
+}
+
+paymentRoutes.get('/intents/:id/qr', requireAuth, async (c) => {
+  const user = c.get('user')!;
+  const id = c.req.param('id');
+  const intent = await c.env.DB.prepare(
+    'SELECT id, user_id, bank_code, account_number, payable_vnd FROM payment_intents WHERE id = ?1',
+  )
+    .bind(id)
+    .first<Pick<PaymentIntentRow, 'id' | 'user_id' | 'bank_code' | 'account_number' | 'payable_vnd'>>();
+  if (!intent) {
+    return c.json({ error: 'Payment intent not found' }, 404);
+  }
+  if (intent.user_id !== user.id && user.role !== 'admin') {
+    return c.json({ error: 'Forbidden' }, 403);
+  }
+
+  const qrUrl = buildVietQrUrl({
+    bankCode: intent.bank_code,
+    accountNumber: intent.account_number,
+    payableVnd: intent.payable_vnd,
+  });
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(qrUrl, { redirect: 'follow' });
+  } catch {
+    return c.json({ error: 'Failed to load VietQR image' }, 502);
+  }
+  if (!upstream.ok) {
+    return c.json({ error: 'Failed to load VietQR image' }, 502);
+  }
+  const contentType = resolveAllowedQrContentType(upstream.headers.get('content-type'));
+  if (!contentType) {
+    return c.json({ error: 'Invalid VietQR image response' }, 502);
+  }
+  const body = await upstream.arrayBuffer();
+  if (body.byteLength === 0) {
+    return c.json({ error: 'Empty VietQR image response' }, 502);
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': contentType,
+    'Cache-Control': 'private, max-age=300',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (contentType.startsWith('image/svg+xml')) {
+    headers['Content-Security-Policy'] =
+      "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'";
+  }
+  return new Response(body, { status: 200, headers });
+});
+
 paymentRoutes.get('/intents/:id', requireAuth, async (c) => {
   const user = c.get('user')!;
   const id = c.req.param('id');

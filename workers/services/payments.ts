@@ -98,7 +98,7 @@ export function buildVietQrUrl(params: {
   const query = new URLSearchParams({
     amount: String(params.payableVnd),
   });
-  return `https://img.vietqr.io/image/${encodeURIComponent(bankCode)}-${encodeURIComponent(params.accountNumber)}-qr_only.png?${query}`;
+  return `https://img.vietqr.io/image/${encodeURIComponent(bankCode)}-${encodeURIComponent(params.accountNumber)}-qr_only.svg?${query}`;
 }
 
 /** Lưu phiếu thanh toán cho số tiền đã giữ. */

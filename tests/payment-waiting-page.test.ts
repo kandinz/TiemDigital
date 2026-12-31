@@ -17,7 +17,7 @@ const BASE_INTENT: PaymentIntentView = {
   bankCode: '970428',
   accountNumber: '0123452867',
   accountName: 'NGUYEN VAN A',
-  qrUrl: 'https://img.vietqr.io/image/970428-0123452867-qr_only.png?amount=99877',
+  qrUrl: 'https://img.vietqr.io/image/970428-0123452867-qr_only.svg?amount=99877',
   expiresAt: BASE_NOW_MS + 10 * 60_000,
   createdAt: BASE_NOW_MS - 5 * 60_000,
 };
@@ -49,7 +49,7 @@ describe('PaymentWaitingContent SSR rendering', () => {
     expect(html).not.toContain('Chuyển CHÍNH XÁC');
     expect(html).not.toContain('Sao chép số tiền');
     expect(html).not.toContain('Nội dung chuyển khoản');
-    expect(html).toContain('src="https://img.vietqr.io/image/970428-0123452867-qr_only.png?amount=99877"');
+    expect(html).toContain('src="https://img.vietqr.io/image/970428-0123452867-qr_only.svg?amount=99877"');
     expect(html).not.toContain('addInfo');
     expect(html).toContain('Nam A Bank');
     expect(html).toContain('0123452867');
@@ -68,7 +68,7 @@ describe('PaymentWaitingContent SSR rendering', () => {
       originalVnd: 100_000,
       discountVnd: 200,
       payableVnd: 99_800,
-      qrUrl: 'https://img.vietqr.io/image/970428-0123452867-qr_only.png?amount=99800',
+      qrUrl: 'https://img.vietqr.io/image/970428-0123452867-qr_only.svg?amount=99800',
     });
 
     expect(html).toContain('Nạp tiền ví VietQR');

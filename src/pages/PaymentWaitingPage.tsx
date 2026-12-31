@@ -14,6 +14,7 @@ import { useAuth } from '../lib/authContext.tsx';
 import { computePaymentProgressPct, getVietQrDownloadFilename } from '../lib/checkoutUtils.ts';
 import { copyTextToClipboard } from '../lib/clipboard.ts';
 import { formatCountdown, formatVnd } from '../lib/format.ts';
+import { downloadVietQrPng } from '../lib/qrDownload.ts';
 import { Link, useRouter } from '../lib/router.tsx';
 import { showError, showToast } from '../lib/toast.ts';
 
@@ -522,23 +523,14 @@ export function PaymentWaitingPage({ intentId }: { intentId: string }) {
     if (!intent || downloadingQr || expired) return;
     setDownloadingQr(true);
     try {
-      const response = await fetch(intent.qrUrl);
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = getVietQrDownloadFilename(intent.id);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      await downloadVietQrPng({
+        intentId: intent.id,
+        qrUrl: intent.qrUrl,
+        filename: getVietQrDownloadFilename(intent.id),
+      });
       showToast('Đã lưu ảnh QR — mở app ngân hàng và chọn ảnh từ thư viện để quét.');
     } catch {
-      window.open(intent.qrUrl, '_blank', 'noopener,noreferrer');
-      showToast('Đã mở ảnh QR — nhấn giữ ảnh để lưu vào máy.');
+      showToast('Không tải được ảnh QR. Vui lòng thử lại hoặc chụp màn hình mã QR.', 'error', 4800);
     } finally {
       setDownloadingQr(false);
     }
