@@ -19,6 +19,7 @@ import {
   SALE_STATUS_STYLES,
   formatOriginalPrice,
   formatVnd,
+  isSvgLogoUrl,
   slugifyVietnamese,
 } from '../../lib/format.ts';
 import { Link } from '../../lib/router.tsx';
@@ -848,7 +849,9 @@ export function AdminProducts() {
                       <img
                         src={p.logoUrl}
                         alt={p.name}
-                        className="h-10 w-10 shrink-0 rounded-xl border border-zinc-200 bg-white object-cover dark:border-zinc-700 dark:bg-zinc-900"
+                        className={`h-10 w-10 shrink-0 rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900 ${
+                          isSvgLogoUrl(p.logoUrl) ? 'object-contain p-1' : 'object-cover'
+                        }`}
                       />
                     ) : (
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900">

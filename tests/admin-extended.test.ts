@@ -369,7 +369,7 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
     expect(delBlocked.status).toBe(409);
   });
 
-  it('uploads category and product logos to KV and serves them publicly with nosniff', async () => {
+  it('uploads category and product logos (including SVG) to KV and serves them publicly with nosniff', async () => {
     const fd = new FormData();
     fd.append('file', new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'brand.png', { type: 'image/png' }));
     const uploadRes = await admin.send('/api/admin/media/upload', { method: 'POST', body: fd });
@@ -378,23 +378,68 @@ describe('Extended Admin APIs (bulk suppliers, dashboard analytics, users, setti
     expect(uploaded.url).toMatch(/^\/api\/catalog\/media\/logo_[a-f0-9]+\.png$/);
 
     const svgFd = new FormData();
-    svgFd.append('file', new File(['<svg></svg>'], 'bad.svg', { type: 'image/svg+xml' }));
-    expect((await admin.send('/api/admin/media/upload', { method: 'POST', body: svgFd })).status).toBe(400);
+    svgFd.append('file', new File(['<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>'], 'brand.svg', { type: 'image/svg+xml' }));
+    const svgUploadRes = await admin.send('/api/admin/media/upload', { method: 'POST', body: svgFd });
+    expect(svgUploadRes.status).toBe(201);
+    const uploadedSvg = (await svgUploadRes.json()) as { url: string; contentType: string };
+    expect(uploadedSvg.url).toMatch(/^\/api\/catalog\/media\/logo_[a-f0-9]+\.svg$/);
+    expect(uploadedSvg.contentType).toBe('image/svg+xml');
+
+    const fallbackSvgFd = new FormData();
+    fallbackSvgFd.append('file', new File(['<svg viewBox="0 0 16 16"><rect width="16" height="16"/></svg>'], 'win.svg', { type: '' }));
+    const fallbackSvgRes = await admin.send('/api/admin/media/upload', { method: 'POST', body: fallbackSvgFd });
+    expect(fallbackSvgRes.status).toBe(201);
+    const fallbackSvg = (await fallbackSvgRes.json()) as { url: string; contentType: string };
+    expect(fallbackSvg.url).toMatch(/^\/api\/catalog\/media\/logo_[a-f0-9]+\.svg$/);
+
+    for (const [name, content, type] of [
+      ['bad-script.svg', '<svg><script>alert(1)</script></svg>', 'image/svg+xml'],
+      ['bad-onload.svg', '<svg onload="alert(1)"></svg>', 'image/svg+xml'],
+      ['bad-ext.svg', '<svg><use href="https://evil.com/x.svg#i"/></svg>', 'image/svg+xml'],
+      ['note.txt', 'hello', 'text/plain'],
+    ]) {
+      const badFd = new FormData();
+      badFd.append('file', new File([content], name, { type }));
+      expect((await admin.send('/api/admin/media/upload', { method: 'POST', body: badFd })).status).toBe(400);
+    }
 
     const served = await send(ctx, uploaded.url);
     expect(served.status).toBe(200);
     expect(served.headers.get('Content-Type')).toBe('image/png');
     expect(served.headers.get('X-Content-Type-Options')).toBe('nosniff');
 
+    const servedSvg = await send(ctx, uploadedSvg.url);
+    expect(servedSvg.status).toBe(200);
+    expect(servedSvg.headers.get('Content-Type')).toBe('image/svg+xml');
+    expect(servedSvg.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(servedSvg.headers.get('Content-Security-Policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    expect(await servedSvg.text()).toContain('xmlns="http://www.w3.org/2000/svg"');
+
     expect((await send(ctx, '/api/catalog/media/tickets_secret.png')).status).toBe(404);
     expect((await send(ctx, '/api/catalog/media/..%2Ftickets%2Fsecret.png')).status).toBe(404);
 
-    const catUpdate = await admin.sendJson('PUT', '/api/admin/categories/cat_ai', { logoUrl: uploaded.url });
+    const catUpdate = await admin.sendJson('PUT', '/api/admin/categories/cat_ai', { logoUrl: uploadedSvg.url });
     expect(catUpdate.status).toBe(200);
     const pubCats = (await (await send(ctx, '/api/catalog/categories')).json()) as {
       categories: Array<{ id: string; logoUrl: string }>;
     };
-    expect(pubCats.categories.find((c) => c.id === 'cat_ai')?.logoUrl).toBe(uploaded.url);
+    expect(pubCats.categories.find((c) => c.id === 'cat_ai')?.logoUrl).toBe(uploadedSvg.url);
+
+    const prodCreate = await admin.sendJson('POST', '/api/admin/products', {
+      categoryId: 'cat_ai',
+      slug: 'svg-logo-product',
+      name: 'SVG Logo Product',
+      logoUrl: fallbackSvg.url,
+      fulfillmentMode: 'manual',
+      pricingMode: 'fixed',
+      costVnd: 10000,
+      priceVnd: 20000,
+    });
+    expect(prodCreate.status).toBe(201);
+    const pubProd = (await (await send(ctx, '/api/catalog/products/svg-logo-product')).json()) as {
+      product: { logoUrl: string };
+    };
+    expect(pubProd.product.logoUrl).toBe(fallbackSvg.url);
   });
 
   it('supports product variants with per-variant pricing and warranty snapshot in orders', async () => {

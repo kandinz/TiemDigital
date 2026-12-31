@@ -14,7 +14,7 @@ import {
 import { LogoUploader } from '../../components/LogoUploader.tsx';
 import { Modal } from '../../components/Modal.tsx';
 import { apiRequest } from '../../lib/api.ts';
-import { slugifyVietnamese } from '../../lib/format.ts';
+import { isSvgLogoUrl, slugifyVietnamese } from '../../lib/format.ts';
 import { showError, showToast } from '../../lib/toast.ts';
 import {
   ADMIN_CARD_CLASS,
@@ -377,7 +377,9 @@ export function AdminCategories() {
                             <img
                               src={cat.logoUrl}
                               alt={cat.name}
-                              className="h-9 w-9 shrink-0 rounded-xl border border-zinc-200 bg-white object-cover dark:border-zinc-700 dark:bg-zinc-900"
+                              className={`h-9 w-9 shrink-0 rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900 ${
+                                isSvgLogoUrl(cat.logoUrl) ? 'object-contain p-1' : 'object-cover'
+                              }`}
                             />
                           ) : (
                             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-400 dark:border-zinc-800 dark:bg-zinc-900">

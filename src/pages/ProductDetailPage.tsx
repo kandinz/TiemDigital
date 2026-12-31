@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, QrCode, ShieldCheck, Wallet, XCircle } from 'lucide-react';
 import { apiRequest, createRequestKey } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
-import { FULFILLMENT_LABELS, formatVnd, formatWarrantySummary } from '../lib/format.ts';
+import { FULFILLMENT_LABELS, formatVnd, formatWarrantySummary, isSvgLogoUrl } from '../lib/format.ts';
 import { buildCategoryPath, Link, useRouter } from '../lib/router.tsx';
 
 interface ProductVariant {
@@ -201,7 +201,9 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                   <img
                     src={product.logoUrl}
                     alt={product.name}
-                    className="h-14 w-14 shrink-0 rounded-2xl border border-zinc-200/80 bg-white object-cover sm:h-16 sm:w-16 dark:border-zinc-800 dark:bg-zinc-900"
+                    className={`h-14 w-14 shrink-0 rounded-2xl border border-zinc-200/80 bg-white sm:h-16 sm:w-16 dark:border-zinc-800 dark:bg-zinc-900 ${
+                      isSvgLogoUrl(product.logoUrl) ? 'object-contain p-1.5' : 'object-cover'
+                    }`}
                   />
                 )}
                 <h1 className="min-w-0 text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50">

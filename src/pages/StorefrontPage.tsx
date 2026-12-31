@@ -20,7 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
-import { formatVnd, formatWarrantySummary } from '../lib/format.ts';
+import { formatVnd, formatWarrantySummary, isSvgLogoUrl } from '../lib/format.ts';
 import { buildCategoryPath, buildCategoryUrl, Link, useRouter } from '../lib/router.tsx';
 import { showError, showToast } from '../lib/toast.ts';
 
@@ -368,7 +368,9 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
               <img
                 src={product.logoUrl}
                 alt={product.name}
-                className="h-11 w-11 shrink-0 rounded-xl border border-zinc-200/80 bg-white object-cover dark:border-zinc-800 dark:bg-zinc-900"
+                className={`h-11 w-11 shrink-0 rounded-xl border border-zinc-200/80 bg-white dark:border-zinc-800 dark:bg-zinc-900 ${
+                  isSvgLogoUrl(product.logoUrl) ? 'object-contain p-1' : 'object-cover'
+                }`}
               />
             )}
             <div className="min-w-0 flex-1 space-y-1.5">
@@ -455,7 +457,9 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
                 <img
                   src={cat.logoUrl}
                   alt={cat.name}
-                  className="h-5 w-5 shrink-0 rounded-md border border-zinc-200/80 bg-white object-cover dark:border-zinc-700/80 dark:bg-zinc-900"
+                  className={`h-5 w-5 shrink-0 rounded-md border border-zinc-200/80 bg-white dark:border-zinc-700/80 dark:bg-zinc-900 ${
+                    isSvgLogoUrl(cat.logoUrl) ? 'object-contain p-0.5' : 'object-cover'
+                  }`}
                 />
               ) : (
                 <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${tintClass}`}>
@@ -538,7 +542,9 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
                           <img
                             src={cat.logoUrl}
                             alt={cat.name}
-                            className="h-8 w-8 shrink-0 rounded-lg border border-zinc-200/80 bg-white object-cover dark:border-zinc-700/80 dark:bg-zinc-900"
+                            className={`h-8 w-8 shrink-0 rounded-lg border border-zinc-200/80 bg-white dark:border-zinc-700/80 dark:bg-zinc-900 ${
+                              isSvgLogoUrl(cat.logoUrl) ? 'object-contain p-1' : 'object-cover'
+                            }`}
                           />
                         ) : (
                           <span
@@ -725,7 +731,9 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
                       <img
                         src={group.logoUrl}
                         alt={group.name}
-                        className="h-9 w-9 shrink-0 rounded-xl border border-zinc-200/80 bg-white object-cover dark:border-zinc-700/80 dark:bg-zinc-900"
+                        className={`h-9 w-9 shrink-0 rounded-xl border border-zinc-200/80 bg-white dark:border-zinc-700/80 dark:bg-zinc-900 ${
+                          isSvgLogoUrl(group.logoUrl) ? 'object-contain p-1' : 'object-cover'
+                        }`}
                       />
                     ) : (
                       <span

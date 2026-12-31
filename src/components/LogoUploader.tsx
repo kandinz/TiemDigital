@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ImagePlus, Trash2, Upload, type LucideIcon } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
+import { isSvgLogoUrl } from '../lib/format.ts';
 import { showError, showToast } from '../lib/toast.ts';
 
 interface LogoUploaderProps {
@@ -11,12 +12,12 @@ interface LogoUploaderProps {
   fallbackIcon?: LucideIcon;
 }
 
-/** Component tải ảnh logo PNG/JPEG/WebP/GIF lên KV công khai và hiển thị xem trước. */
+/** Component tải ảnh logo PNG/JPEG/WebP/GIF/SVG lên KV công khai và hiển thị xem trước. */
 export function LogoUploader({
   value,
   onChange,
   label = 'Ảnh logo',
-  hint = 'PNG, JPG, WebP hoặc GIF (tối đa 2 MB).',
+  hint = 'PNG, JPG, WebP, GIF hoặc SVG (tối đa 2 MB).',
   fallbackIcon: FallbackIcon = ImagePlus,
 }: LogoUploaderProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -52,7 +53,9 @@ export function LogoUploader({
           <img
             src={value}
             alt={label}
-            className="h-14 w-14 shrink-0 rounded-xl border border-zinc-200 bg-white object-cover dark:border-zinc-700 dark:bg-zinc-900"
+            className={`h-14 w-14 shrink-0 rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900 ${
+              isSvgLogoUrl(value) ? 'object-contain p-1.5' : 'object-cover'
+            }`}
           />
         ) : (
           <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-dashed border-zinc-300 bg-white text-zinc-400 dark:border-zinc-700 dark:bg-zinc-900">
@@ -65,7 +68,7 @@ export function LogoUploader({
             <input
               ref={inputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg"
               onChange={(e) => void handleFileChange(e)}
               className="hidden"
             />

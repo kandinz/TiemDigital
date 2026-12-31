@@ -301,3 +301,9 @@ export function slugifyVietnamese(input: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
+
+/** Kiểm tra đường dẫn logo có phải định dạng SVG để hiển thị trọn vẹn khung hình không bị cắt. */
+export function isSvgLogoUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return /\.svg(?:$|[?#])/i.test(url.trim());
+}

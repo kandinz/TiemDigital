@@ -4,7 +4,7 @@ import { getSetting } from '../lib/settings.ts';
 
 export const catalogRoutes = new Hono<AppEnv>();
 
-const LOGO_FILENAME_PATTERN = /^logo_[a-f0-9]+\.(png|jpg|webp|gif)$/i;
+const LOGO_FILENAME_PATTERN = /^logo_[a-f0-9]+\.(png|jpg|webp|gif|svg)$/i;
 
 /** Xác định trạng thái còn hàng/hết hàng hiển thị công khai mà không lộ số lượng tồn kho. */
 function computeProductInStock(row: Record<string, unknown>): boolean {
@@ -54,14 +54,21 @@ catalogRoutes.get('/media/:fileName', async (c) => {
   if (!stored.value) {
     return c.json({ error: 'Media not found' }, 404);
   }
-  const contentType = stored.metadata?.contentType || 'application/octet-stream';
+  const storedContentType = stored.metadata?.contentType || 'application/octet-stream';
+  const isSvg =
+    fileName.toLowerCase().endsWith('.svg') ||
+    storedContentType.toLowerCase().startsWith('image/svg+xml');
+  const headers: Record<string, string> = {
+    'Content-Type': isSvg ? 'image/svg+xml' : storedContentType,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (isSvg) {
+    headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+  }
   return new Response(stored.value, {
     status: 200,
-    headers: {
-      'Content-Type': contentType,
-      'Cache-Control': 'public, max-age=31536000, immutable',
-      'X-Content-Type-Options': 'nosniff',
-    },
+    headers,
   });
 });
 
