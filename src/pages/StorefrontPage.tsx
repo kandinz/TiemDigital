@@ -343,64 +343,61 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
       <Link
         key={product.id}
         to={`/products/${product.slug}`}
-        className="card-surface group flex flex-col justify-between p-4 transition-all duration-150 active:scale-[0.99] sm:p-5 sm:hover:-translate-y-0.5 sm:hover:border-cyan-500/60 sm:hover:shadow-lg sm:hover:shadow-cyan-500/5 dark:sm:hover:border-cyan-400/50"
+        className="card-surface group flex flex-col justify-between rounded-xl p-2.5 transition-all duration-150 active:scale-[0.99] sm:p-3 sm:hover:-translate-y-0.5 sm:hover:border-cyan-500/60 sm:hover:shadow-md sm:hover:shadow-cyan-500/5 dark:sm:hover:border-cyan-400/50"
       >
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-              {product.categoryName}
-            </span>
+        <div className="space-y-2">
+          <div className="flex items-center gap-2.5">
+            {product.logoUrl && (
+              <img
+                src={product.logoUrl}
+                alt={product.name}
+                className={`h-9 w-9 shrink-0 rounded-lg border border-zinc-200/80 bg-white dark:border-zinc-800 dark:bg-zinc-900 ${
+                  isSvgLogoUrl(product.logoUrl) ? 'object-contain p-1' : 'object-cover'
+                }`}
+              />
+            )}
+            <h2
+              title={product.name}
+              className="line-clamp-2 min-w-0 flex-1 text-[13px] font-semibold leading-snug text-zinc-950 transition-colors group-hover:text-cyan-700 sm:text-sm dark:text-zinc-50 dark:group-hover:text-cyan-300"
+            >
+              {product.name}
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
                 inStock
                   ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/15 dark:text-emerald-300'
                   : 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/25 dark:bg-rose-400/15 dark:text-rose-300'
               }`}
             >
-              {inStock ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+              {inStock ? <CheckCircle2 className="h-2.5 w-2.5" /> : <XCircle className="h-2.5 w-2.5" />}
               {inStock ? 'Còn hàng' : 'Hết hàng'}
             </span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {product.logoUrl && (
-              <img
-                src={product.logoUrl}
-                alt={product.name}
-                className={`h-11 w-11 shrink-0 rounded-xl border border-zinc-200/80 bg-white dark:border-zinc-800 dark:bg-zinc-900 ${
-                  isSvgLogoUrl(product.logoUrl) ? 'object-contain p-1' : 'object-cover'
-                }`}
-              />
-            )}
-            <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug text-zinc-950 transition-colors group-hover:text-cyan-700 dark:text-zinc-50 dark:group-hover:text-cyan-300">
-              {product.name}
-            </h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
-            <span className="inline-flex items-center gap-1">
-              <ShieldCheck className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
-              {formatWarrantySummary(product.warrantyType, product.warrantyDuration)}
-            </span>
             {hasVariants && (
-              <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300">
+              <span className="shrink-0 rounded-full bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300">
                 {variants.length} gói
               </span>
             )}
+            <span className="inline-flex min-w-0 items-center gap-1 text-[11px]">
+              <ShieldCheck className="h-3 w-3 shrink-0 text-cyan-600 dark:text-cyan-400" />
+              <span className="truncate">{formatWarrantySummary(product.warrantyType, product.warrantyDuration)}</span>
+            </span>
           </div>
         </div>
 
-        <div className="mt-4 flex items-center justify-between gap-3 border-t border-zinc-200/70 pt-3.5 sm:mt-5 sm:pt-4 dark:border-zinc-800/80">
-          <div>
-            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              {isPriceRange ? 'Giá từ' : 'Giá bán'}
-            </div>
-            <div className="font-price text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-              {formatVnd(minPrice)}
-            </div>
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800/80">
+          <div className="font-price flex min-w-0 items-baseline gap-1 text-[15px] font-bold leading-tight tracking-tight text-zinc-950 sm:text-base dark:text-zinc-50">
+            {isPriceRange && (
+              <span className="shrink-0 font-sans text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                Từ
+              </span>
+            )}
+            <span className="truncate">{formatVnd(minPrice)}</span>
           </div>
-          <span className="inline-flex h-10 items-center gap-1 rounded-xl bg-cyan-500/10 px-3.5 text-xs font-semibold text-cyan-700 transition-colors group-hover:bg-cyan-600 group-hover:text-white sm:h-9 sm:px-3 dark:bg-cyan-400/10 dark:text-cyan-300 dark:group-hover:bg-cyan-400 dark:group-hover:text-zinc-950">
-            Xem
+          <span className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-cyan-500/10 px-2 text-[11px] font-semibold text-cyan-700 transition-colors group-hover:bg-cyan-600 group-hover:text-white dark:bg-cyan-400/10 dark:text-cyan-300 dark:group-hover:bg-cyan-400 dark:group-hover:text-zinc-950">
+            <span className="hidden sm:inline">Xem</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </span>
         </div>
@@ -410,10 +407,10 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
 
   const AllIcon = getCategoryMeta('').icon;
   const allTintClass = getCategoryMeta('').tintClass;
-  const gridClass = 'grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3';
+  const gridClass = 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 xl:gap-3';
 
   return (
-    <div className="space-y-4 md:grid md:grid-cols-[232px_minmax(0,1fr)] md:items-start md:gap-5 md:space-y-0 lg:grid-cols-[252px_minmax(0,1fr)] lg:gap-6">
+    <div className="space-y-4 md:grid md:grid-cols-[220px_minmax(0,1fr)] md:items-start md:gap-4 md:space-y-0 lg:grid-cols-[236px_minmax(0,1fr)] lg:gap-5">
       <nav
         aria-label="Danh mục sản phẩm"
         className="no-scrollbar -mx-3.5 flex gap-2 overflow-x-auto px-3.5 pb-1 md:hidden"
@@ -467,7 +464,7 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
       </nav>
 
       <aside className="hidden md:sticky md:top-20 md:block">
-        <div className="card-surface overflow-hidden p-2.5">
+        <div className="card-surface overflow-hidden p-2">
           <div className="px-2.5 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
             Danh mục
           </div>
@@ -685,8 +682,8 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
 
         {loading ? (
           <div className={gridClass}>
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <div key={n} className="card-surface h-48 animate-pulse bg-zinc-200/40 dark:bg-zinc-900/70" />
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+              <div key={n} className="card-surface h-32 animate-pulse rounded-xl bg-zinc-200/40 dark:bg-zinc-900/70" />
             ))}
           </div>
         ) : visibleProducts.length === 0 ? (
@@ -709,29 +706,29 @@ export function StorefrontPage({ categorySlug = '' }: { categorySlug?: string })
             )}
           </div>
         ) : selectedCategory === '' ? (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             {groupedProducts.map((group) => {
               const { icon: Icon, tintClass } = getCategoryMeta(group.slug);
               const isCollapsed = Boolean(collapsedCategories[group.slug]);
               return (
-                <section key={group.slug} className="space-y-3">
+                <section key={group.slug} className="space-y-2.5">
                   <button
                     type="button"
                     aria-expanded={!isCollapsed}
                     onClick={() => toggleCategoryGroup(group.slug)}
-                    className="flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-zinc-200/90 bg-white px-3.5 py-3 text-left transition-colors hover:border-cyan-500/40 hover:bg-zinc-50/80 sm:px-4 dark:border-zinc-800 dark:bg-zinc-900/80 dark:hover:border-cyan-400/35 dark:hover:bg-zinc-900"
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-zinc-200/90 bg-white px-3 py-2 text-left transition-colors hover:border-cyan-500/40 hover:bg-zinc-50/80 sm:px-3.5 sm:py-2.5 dark:border-zinc-800 dark:bg-zinc-900/80 dark:hover:border-cyan-400/35 dark:hover:bg-zinc-900"
                   >
                     {group.logoUrl ? (
                       <img
                         src={group.logoUrl}
                         alt={group.name}
-                        className={`h-9 w-9 shrink-0 rounded-xl border border-zinc-200/80 bg-white dark:border-zinc-700/80 dark:bg-zinc-900 ${
+                        className={`h-8 w-8 shrink-0 rounded-lg border border-zinc-200/80 bg-white dark:border-zinc-700/80 dark:bg-zinc-900 ${
                           isSvgLogoUrl(group.logoUrl) ? 'object-contain p-1' : 'object-cover'
                         }`}
                       />
                     ) : (
                       <span
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tintClass}`}
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tintClass}`}
                       >
                         <Icon className="h-4.5 w-4.5" />
                       </span>
