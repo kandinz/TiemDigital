@@ -5,6 +5,7 @@ import {
   CheckoutPanel,
   type ProductVariant,
 } from '../components/CheckoutPanel.tsx';
+import { LinkedText } from '../components/LinkedText.tsx';
 import { Modal } from '../components/Modal.tsx';
 import { apiRequest, createRequestKey } from '../lib/api.ts';
 import { useAuth } from '../lib/authContext.tsx';
@@ -246,29 +247,29 @@ export function ProductDetailPage({ slug }: { slug: string }) {
   };
 
   return (
-    <div className="space-y-4 sm:space-y-5">
-      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-        <Link to="/" className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100">
+    <div className="min-w-0 space-y-4 sm:space-y-5">
+      <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+        <Link to="/" className="inline-flex shrink-0 items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100">
           <ArrowLeft className="h-3.5 w-3.5" />
           Sản phẩm
         </Link>
-        <span>/</span>
+        <span className="shrink-0">/</span>
         {product.categorySlug ? (
           <Link
             to={buildCategoryPath(product.categorySlug)}
-            className="hover:text-zinc-900 dark:hover:text-zinc-100"
+            className="min-w-0 truncate hover:text-zinc-900 dark:hover:text-zinc-100"
           >
             {product.categoryName}
           </Link>
         ) : (
-          <span>{product.categoryName}</span>
+          <span className="min-w-0 truncate">{product.categoryName}</span>
         )}
       </div>
 
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          <div className="card-surface space-y-5 p-4 sm:p-7">
-            <div className="space-y-3">
+        <div className="min-w-0 lg:col-span-2">
+          <div className="card-surface min-w-0 space-y-5 overflow-hidden p-4 sm:p-7">
+            <div className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                   {product.categoryName}
@@ -292,7 +293,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                 </span>
               </div>
 
-              <div className="flex items-center gap-3.5">
+              <div className="flex min-w-0 items-center gap-3.5">
                 {product.logoUrl && (
                   <img
                     src={product.logoUrl}
@@ -302,7 +303,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                     }`}
                   />
                 )}
-                <h1 className="min-w-0 text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50">
+                <h1 className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50">
                   {product.name}
                 </h1>
               </div>
@@ -313,7 +314,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {selectedVariant && (
-                    <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                    <span className="max-w-full break-words [overflow-wrap:anywhere] rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
                       {selectedVariant.name}
                     </span>
                   )}
@@ -352,7 +353,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                             }`}
                           />
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                            <div className="break-words [overflow-wrap:anywhere] text-sm font-semibold text-zinc-950 dark:text-zinc-100">
                               {variant.name}
                             </div>
                             {variant.warrantyType !== 'none' && (
@@ -374,7 +375,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
             )}
 
             <div className="grid grid-cols-2 gap-2.5 border-t border-zinc-200/80 pt-4 dark:border-zinc-800/80">
-              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-950/50">
+              <div className="min-w-0 rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-950/50">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                   <Zap className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
                   <span>{FULFILLMENT_LABELS[product.fulfillmentMode] ?? product.fulfillmentMode}</span>
@@ -383,7 +384,7 @@ export function ProductDetailPage({ slug }: { slug: string }) {
                   {getFulfillmentHint(product.fulfillmentMode)}
                 </p>
               </div>
-              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-950/50">
+              <div className="min-w-0 rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-950/50">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span>Bảo hành</span>
@@ -395,30 +396,32 @@ export function ProductDetailPage({ slug }: { slug: string }) {
             </div>
 
             {activeWarrantyTerms && (
-              <div className="space-y-1.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/40">
+              <div className="min-w-0 space-y-1.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/40">
                 <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                   Điều khoản bảo hành
                 </h2>
-                <p className="whitespace-pre-line text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
-                  {activeWarrantyTerms}
-                </p>
+                <LinkedText
+                  text={activeWarrantyTerms}
+                  className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300"
+                />
               </div>
             )}
 
             {(product.description ?? '').trim() && (
-              <div className="space-y-2 border-t border-zinc-200/80 pt-5 dark:border-zinc-800/80">
+              <div className="min-w-0 space-y-2 border-t border-zinc-200/80 pt-5 dark:border-zinc-800/80">
                 <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
                   Mô tả chi tiết
                 </h2>
-                <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
-                  {product.description}
-                </p>
+                <LinkedText
+                  text={product.description}
+                  className="text-sm leading-relaxed text-zinc-700 dark:text-zinc-300"
+                />
               </div>
             )}
           </div>
         </div>
 
-        <aside className="card-surface hidden h-fit p-6 lg:sticky lg:top-24 lg:block">
+        <aside className="card-surface hidden h-fit min-w-0 p-6 lg:sticky lg:top-24 lg:block">
           <CheckoutPanel
             {...sharedCheckoutProps}
             customerInputRef={sidebarCustomerInputRef}
