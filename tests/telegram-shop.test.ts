@@ -739,4 +739,27 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
     expect(tgCalls[0]?.method).toBe('answerCallbackQuery');
     expect(tgCalls[0]?.body?.show_alert).toBe(true);
   });
+
+  it('exposes public Telegram shop bot info on GET /api/catalog/support only when shop is enabled', async () => {
+    const enabledRes = await send(ctx, '/api/catalog/support');
+    expect(enabledRes.status).toBe(200);
+    const enabledData = (await enabledRes.json()) as {
+      telegramBot: { username: string; url: string };
+    };
+    expect(enabledData.telegramBot).toEqual({
+      username: BOT_USERNAME,
+      url: `https://t.me/${BOT_USERNAME}`,
+    });
+
+    await setSetting(ctx.env.DB, 'telegram.shop_enabled', false);
+    const disabledRes = await send(ctx, '/api/catalog/support');
+    expect(disabledRes.status).toBe(200);
+    const disabledData = (await disabledRes.json()) as {
+      telegramBot: { username: string; url: string };
+    };
+    expect(disabledData.telegramBot).toEqual({
+      username: '',
+      url: '',
+    });
+  });
 });

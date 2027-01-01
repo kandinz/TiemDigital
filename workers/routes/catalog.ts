@@ -7,7 +7,11 @@ import {
   listPublicCategories,
   listPublicProducts,
 } from '../services/catalog.ts';
-import { buildHttpsAdminUrl } from '../services/notifications.ts';
+import {
+  buildHttpsAdminUrl,
+  resolveTelegramBotConfig,
+  resolveTelegramBotUsername,
+} from '../services/notifications.ts';
 
 export const catalogRoutes = new Hono<AppEnv>();
 
@@ -131,18 +135,36 @@ catalogRoutes.get('/media/:fileName', async (c) => {
   });
 });
 
+const TELEGRAM_BOT_USERNAME_PATTERN = /^[A-Za-z0-9_]{3,64}$/;
+
 catalogRoutes.get('/support', async (c) => {
-  const [zaloUrl, telegramUrl, messengerUrl] = await Promise.all([
+  const [zaloUrl, telegramUrl, messengerUrl, botConfig] = await Promise.all([
     getSetting<string>(c.env.DB, 'support.zalo_url', ''),
     getSetting<string>(c.env.DB, 'support.telegram_url', ''),
     getSetting<string>(c.env.DB, 'support.messenger_url', ''),
+    resolveTelegramBotConfig(c.env),
   ]);
+
+  let botUsername = '';
+  if (botConfig?.shopEnabled) {
+    const rawUsername =
+      botConfig.botUsername ||
+      (await resolveTelegramBotUsername(c.env, botConfig.botToken).catch(() => ''));
+    const normalized = rawUsername.trim().replace(/^@+/, '');
+    if (TELEGRAM_BOT_USERNAME_PATTERN.test(normalized)) {
+      botUsername = normalized;
+    }
+  }
 
   return c.json({
     support: {
       zaloUrl,
       telegramUrl,
       messengerUrl,
+    },
+    telegramBot: {
+      username: botUsername,
+      url: botUsername ? `https://t.me/${botUsername}` : '',
     },
   });
 });

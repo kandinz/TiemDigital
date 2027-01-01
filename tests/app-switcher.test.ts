@@ -61,4 +61,32 @@ describe('AppSwitcher', () => {
     expect(unsafeHtml).toContain(`href="${DEFAULT_FLOW_APP_URL}"`);
     expect(unsafeHtml).not.toContain('javascript:');
   });
+
+  it('renders Telegram bot link when telegramUrl is valid', () => {
+    const html = renderToStaticMarkup(
+      createElement(AppSwitcher, {
+        defaultOpen: true,
+        telegramUrl: 'https://t.me/tiemdigital_bot',
+      }),
+    );
+
+    expect(html).toContain('Cửa hàng Telegram');
+    expect(html).toContain('Bot');
+    expect(html).toContain('href="https://t.me/tiemdigital_bot"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
+  });
+
+  it('omits Telegram bot link when telegramUrl is empty or unsafe', () => {
+    const emptyHtml = renderToStaticMarkup(
+      createElement(AppSwitcher, { defaultOpen: true, telegramUrl: '' }),
+    );
+    expect(emptyHtml).not.toContain('Cửa hàng Telegram');
+
+    const unsafeHtml = renderToStaticMarkup(
+      createElement(AppSwitcher, { defaultOpen: true, telegramUrl: 'javascript:alert(1)' }),
+    );
+    expect(unsafeHtml).not.toContain('Cửa hàng Telegram');
+    expect(unsafeHtml).not.toContain('javascript:');
+  });
 });

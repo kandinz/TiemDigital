@@ -3,7 +3,7 @@ export const DEFAULT_FLOW_APP_URL = 'https://tiemdigitalflow.pages.dev/';
 
 /** Mô tả một ứng dụng trong menu chuyển đổi nhanh của hệ sinh thái. */
 export interface EcosystemApp {
-  id: 'store' | 'flow';
+  id: 'store' | 'flow' | 'telegram';
   name: string;
   shortName: string;
   badge?: string;
@@ -38,9 +38,18 @@ export const FLOW_APP_URL = resolveExternalAppUrl(
   DEFAULT_FLOW_APP_URL,
 );
 
+/** URL dự phòng cho nút mở bot Telegram trong menu hệ sinh thái (ưu tiên VITE_TELEGRAM_BOT_URL). */
+export const TELEGRAM_BOT_APP_URL = resolveExternalAppUrl(
+  import.meta.env?.VITE_TELEGRAM_BOT_URL,
+  '',
+);
+
 /** Trả về danh sách ứng dụng hiển thị trong App Switcher cạnh logo. */
-export function buildEcosystemApps(flowUrl: string = FLOW_APP_URL): readonly EcosystemApp[] {
-  return [
+export function buildEcosystemApps(
+  flowUrl: string = FLOW_APP_URL,
+  telegramUrl: string = TELEGRAM_BOT_APP_URL,
+): readonly EcosystemApp[] {
+  const apps: EcosystemApp[] = [
     {
       id: 'store',
       name: 'Tiệm Digital',
@@ -59,4 +68,19 @@ export function buildEcosystemApps(flowUrl: string = FLOW_APP_URL): readonly Eco
       external: true,
     },
   ];
+
+  const safeTelegramUrl = resolveExternalAppUrl(telegramUrl, '');
+  if (safeTelegramUrl) {
+    apps.push({
+      id: 'telegram',
+      name: 'Cửa hàng Telegram',
+      shortName: 'Telegram',
+      badge: 'Bot',
+      description: 'Mua hàng nhanh, đồng bộ ví & đơn hàng',
+      url: safeTelegramUrl,
+      external: true,
+    });
+  }
+
+  return apps;
 }

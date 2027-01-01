@@ -7,6 +7,16 @@ export interface SupportConfig {
   messengerUrl: string;
 }
 
+export interface PublicTelegramBot {
+  username: string;
+  url: string;
+}
+
+interface PublicChannelsConfig {
+  support: SupportConfig;
+  telegramBot: PublicTelegramBot;
+}
+
 export interface ExternalSupportChannel {
   key: 'zalo' | 'telegram' | 'messenger';
   label: string;
@@ -20,6 +30,17 @@ export const EMPTY_SUPPORT: SupportConfig = {
   telegramUrl: '',
   messengerUrl: '',
 };
+
+export const EMPTY_TELEGRAM_BOT: PublicTelegramBot = {
+  username: '',
+  url: '',
+};
+
+const TELEGRAM_USERNAME_PATTERN = /^[A-Za-z0-9_]{3,64}$/;
+const PUBLIC_CHANNELS_TTL_MS = 60_000;
+
+let cachedPublicChannels: { data: PublicChannelsConfig; fetchedAt: number } | null = null;
+let inFlightPublicChannels: Promise<PublicChannelsConfig> | null = null;
 
 /** Chỉ chấp nhận đường dẫn http/https hợp lệ để tránh chèn giao thức không an toàn. */
 export function isSafeExternalUrl(url: string): boolean {
@@ -79,17 +100,65 @@ export function buildExternalSupportChannels(support: SupportConfig): ExternalSu
   return channels;
 }
 
+/** Làm sạch thông tin bot Telegram công khai và đảm bảo URL an toàn. */
+export function sanitizeTelegramBotConfig(raw?: Partial<PublicTelegramBot> | null): PublicTelegramBot {
+  if (!raw) return EMPTY_TELEGRAM_BOT;
+  const normalizedUsername =
+    typeof raw.username === 'string' ? raw.username.trim().replace(/^@+/, '') : '';
+  const username = TELEGRAM_USERNAME_PATTERN.test(normalizedUsername) ? normalizedUsername : '';
+  const rawUrl = typeof raw.url === 'string' ? raw.url.trim() : '';
+  const url = isSafeExternalUrl(rawUrl)
+    ? rawUrl
+    : username
+      ? `https://t.me/${username}`
+      : '';
+  return { username, url };
+}
+
+function getFreshCachedPublicChannels(): PublicChannelsConfig | null {
+  if (!cachedPublicChannels) return null;
+  if (Date.now() - cachedPublicChannels.fetchedAt > PUBLIC_CHANNELS_TTL_MS) {
+    return null;
+  }
+  return cachedPublicChannels.data;
+}
+
+async function fetchPublicChannels(): Promise<PublicChannelsConfig> {
+  const cached = getFreshCachedPublicChannels();
+  if (cached) return cached;
+  if (inFlightPublicChannels) return inFlightPublicChannels;
+
+  inFlightPublicChannels = apiRequest<{
+    support?: Partial<SupportConfig>;
+    telegramBot?: Partial<PublicTelegramBot>;
+  }>('/api/catalog/support')
+    .then((res) => {
+      const data: PublicChannelsConfig = {
+        support: sanitizeSupportConfig(res?.support),
+        telegramBot: sanitizeTelegramBotConfig(res?.telegramBot),
+      };
+      cachedPublicChannels = { data, fetchedAt: Date.now() };
+      return data;
+    })
+    .finally(() => {
+      inFlightPublicChannels = null;
+    });
+
+  return inFlightPublicChannels;
+}
+
 /** Tải cấu hình kênh hỗ trợ trực tuyến từ API hoặc dùng giá trị truyền sẵn cho kiểm thử/SSR. */
 export function useSupportConfig(override?: SupportConfig): SupportConfig {
-  const [support, setSupport] = useState<SupportConfig>(EMPTY_SUPPORT);
+  const [support, setSupport] = useState<SupportConfig>(
+    () => (override ? sanitizeSupportConfig(override) : getFreshCachedPublicChannels()?.support ?? EMPTY_SUPPORT),
+  );
 
   useEffect(() => {
     if (override) return;
     let active = true;
-    void apiRequest<{ support: SupportConfig }>('/api/catalog/support')
+    void fetchPublicChannels()
       .then((res) => {
-        if (!active) return;
-        setSupport(sanitizeSupportConfig(res?.support));
+        if (active) setSupport(res.support);
       })
       .catch(() => {
         if (active) setSupport(EMPTY_SUPPORT);
@@ -100,4 +169,31 @@ export function useSupportConfig(override?: SupportConfig): SupportConfig {
   }, [override]);
 
   return override ? sanitizeSupportConfig(override) : support;
+}
+
+/** Tải thông tin bot cửa hàng Telegram công khai hoặc dùng URL truyền sẵn cho kiểm thử/SSR. */
+export function useTelegramBotConfig(overrideUrl?: string): PublicTelegramBot {
+  const [bot, setBot] = useState<PublicTelegramBot>(
+    () =>
+      overrideUrl !== undefined
+        ? sanitizeTelegramBotConfig({ url: overrideUrl })
+        : getFreshCachedPublicChannels()?.telegramBot ?? EMPTY_TELEGRAM_BOT,
+  );
+
+  useEffect(() => {
+    if (overrideUrl !== undefined) return;
+    let active = true;
+    void fetchPublicChannels()
+      .then((res) => {
+        if (active) setBot(res.telegramBot);
+      })
+      .catch(() => {
+        if (active) setBot(EMPTY_TELEGRAM_BOT);
+      });
+    return () => {
+      active = false;
+    };
+  }, [overrideUrl]);
+
+  return overrideUrl !== undefined ? sanitizeTelegramBotConfig({ url: overrideUrl }) : bot;
 }

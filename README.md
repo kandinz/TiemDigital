@@ -56,7 +56,7 @@ Cần Node.js 22.13 trở lên, vì test dùng `node:sqlite`.
 
 Giao diện ở <http://localhost:5173>, tự chuyển `/api` sang Worker ở cổng 8787.
 
-Biến môi trường frontend tùy chọn: `VITE_FLOW_URL` (mặc định `https://tiemdigitalflow.pages.dev/`) dùng cho nút chuyển đổi nhanh sang TD Flow cạnh logo.
+Biến môi trường frontend tùy chọn: `VITE_FLOW_URL` (mặc định `https://tiemdigitalflow.pages.dev/`) và `VITE_TELEGRAM_BOT_URL` (tùy chọn dự phòng khi API `/api/catalog/support` chưa có bot) dùng cho menu hệ sinh thái cạnh logo.
 
 Xem danh mục thì không cần gì thêm. Muốn đăng nhập, đặt hàng hoặc vào `/admin` thì phải chạy hub ở `http://localhost:8790/id` với `SHOP_SECRET` trùng `HUB_SECRET`; tài khoản có quyền `admin` ở hub sẽ là admin ở đây.
 

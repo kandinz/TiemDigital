@@ -29,7 +29,7 @@ Mọi endpoint nằm dưới `/api`, nhận và trả JSON, trừ chỗ tải fi
 | `GET /catalog/categories/:id/preview` | Trang meta OpenGraph gọn nhẹ (`twitter:card="summary"` kèm `og:image` logo PNG/JPEG/WebP) để Telegram hiển thị ảnh thu nhỏ khi mở danh mục; trình duyệt thường được chuyển hướng `302` về `/?category=<slug>` |
 | `GET /catalog/products?category=&q=` | Sản phẩm chưa ẩn, kèm biến thể và `inStock`; không trả số tồn kho hay giá vốn |
 | `GET /catalog/products/:slug` | Chi tiết một sản phẩm |
-| `GET /catalog/support` | Link Zalo, Telegram, Messenger hỗ trợ |
+| `GET /catalog/support` | Link Zalo, Telegram, Messenger hỗ trợ (`support`) và thông tin bot cửa hàng Telegram công khai (`telegramBot`) khi cửa hàng Telegram đang bật |
 | `GET /catalog/media/:fileName` | Logo danh mục và sản phẩm (PNG, JPEG, WebP, GIF, SVG), cache một năm; SVG trả kèm CSP `sandbox` |
 
 ## Đăng nhập và tài khoản
