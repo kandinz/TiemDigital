@@ -22,6 +22,7 @@ const OTHER_CHAT_ID = 888999000;
 interface RecordedTelegramCall {
   method: string;
   body: Record<string, unknown> | null;
+  formData: FormData | null;
 }
 
 describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts', () => {
@@ -43,11 +44,12 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
       if (url.startsWith('https://api.telegram.org/')) {
         const match = /\/bot[^/]+\/([^?]+)/.exec(url);
         const method = match?.[1] ?? url;
+        const formData = init?.body instanceof FormData ? init.body : null;
         const body =
           typeof init?.body === 'string'
             ? (JSON.parse(init.body) as Record<string, unknown>)
             : null;
-        tgCalls.push({ method, body });
+        tgCalls.push({ method, body, formData });
         const custom = tgBehavior(method, body);
         if (custom) return custom;
         if (method === 'getMe') {
@@ -135,10 +137,10 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
     const matching = tgCalls.filter(
       (c) =>
         (c.method === 'sendMessage' || c.method === 'editMessageText' || c.method === 'sendPhoto') &&
-        String(c.body?.chat_id) === String(chatId),
+        String(c.body?.chat_id ?? c.formData?.get('chat_id') ?? '') === String(chatId),
     );
-    const last = matching.at(-1)?.body;
-    return String(last?.text ?? last?.caption ?? '');
+    const last = matching.at(-1);
+    return String(last?.body?.text ?? last?.body?.caption ?? last?.formData?.get('caption') ?? '');
   }
 
   it('reflects newly created categories, products, and variants in real time without leaking costs or stock counts', async () => {
@@ -383,15 +385,39 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
 
     const photoCall = tgCalls.find((c) => c.method === 'sendPhoto');
     expect(photoCall).toBeTruthy();
-    expect(String(photoCall?.body?.photo)).toMatch(
-      /^https:\/\/img\.vietqr\.io\/image\/970428-0123452867-qr_only\.png\?amount=\d+$/,
-    );
-    expect(String(photoCall?.body?.photo)).not.toContain('addInfo');
+    expect(photoCall?.formData).toBeTruthy();
+    expect(photoCall?.formData?.get('parse_mode')).toBe('HTML');
+    const orderPhoto: unknown = photoCall?.formData?.get('photo');
+    expect(orderPhoto).toBeInstanceOf(Blob);
+    if (!(orderPhoto instanceof Blob)) {
+      throw new Error('Expected order photo to be a Blob');
+    }
+    expect(orderPhoto.type).toBe('image/png');
+    const orderPhotoBytes = new Uint8Array(await orderPhoto.arrayBuffer());
+    expect(orderPhotoBytes.byteLength).toBeGreaterThan(0);
+    expect(Array.from(orderPhotoBytes.subarray(0, 8))).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+    const orderCaption = String(photoCall?.formData?.get('caption') ?? '');
+    expect(orderCaption).toContain('THANH TOÁN ĐƠN');
+    expect(orderCaption).toContain('Nam A Bank');
+    expect(orderCaption).toContain('STK:');
+    expect(orderCaption).toContain('Chủ TK:');
+    expect(orderCaption).toContain('Số tiền:');
+    expect(orderCaption).toContain('Hết hạn:');
+    expect(orderCaption).toContain('tự động giao hàng');
+    expect(orderCaption).not.toContain('BIN ');
+    expect(orderCaption).not.toContain('Ưu đãi / giữ mã');
+    expect(orderCaption).not.toContain('• <b>Mã đơn:</b>');
 
     const intent = await ctx.env.DB.prepare(
       `SELECT id, payable_vnd FROM payment_intents WHERE user_id = 'cust_tg' AND kind = 'order' ORDER BY created_at DESC LIMIT 1`,
     ).first<{ id: string; payable_vnd: number }>();
     expect(intent).toBeTruthy();
+    const orderReplyMarkup = String(photoCall?.formData?.get('reply_markup') ?? '');
+    expect(orderReplyMarkup).toContain(`tg:chk:${intent!.id}`);
+    expect(orderReplyMarkup).toContain(`/pay/${intent!.id}`);
+    expect(orderReplyMarkup).toContain('tg:ord:');
 
     // Check payment button on photo message triggers Hub read
     tgCalls.length = 0;
@@ -419,7 +445,24 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
     // Top-up on Telegram
     tgCalls.length = 0;
     await sendTgUpdate(cbUpdate('tg:top:100000'));
-    expect(tgCalls.some((c) => c.method === 'sendPhoto')).toBe(true);
+    const topupPhotoCall = tgCalls.find((c) => c.method === 'sendPhoto');
+    expect(topupPhotoCall).toBeTruthy();
+    expect(topupPhotoCall?.formData).toBeTruthy();
+    const topupPhoto: unknown = topupPhotoCall?.formData?.get('photo');
+    expect(topupPhoto).toBeInstanceOf(Blob);
+    if (!(topupPhoto instanceof Blob)) {
+      throw new Error('Expected top-up photo to be a Blob');
+    }
+    expect(topupPhoto.type).toBe('image/png');
+    const topupPhotoBytes = new Uint8Array(await topupPhoto.arrayBuffer());
+    expect(Array.from(topupPhotoBytes.subarray(0, 8))).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+    const topupCaption = String(topupPhotoCall?.formData?.get('caption') ?? '');
+    expect(topupCaption).toContain('NẠP VÍ');
+    expect(topupCaption).toContain('tự động cộng đủ vào ví');
+    expect(topupCaption).not.toContain('gửi hàng');
+    expect(topupCaption).not.toContain('giao hàng');
     const topupIntent = await ctx.env.DB.prepare(
       `SELECT id, payable_vnd FROM payment_intents WHERE user_id = 'cust_tg' AND kind = 'wallet_topup' ORDER BY created_at DESC LIMIT 1`,
     ).first<{ id: string; payable_vnd: number }>();

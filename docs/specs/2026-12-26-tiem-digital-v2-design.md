@@ -173,7 +173,7 @@ Dữ liệu mã hóa AES-256-GCM bằng khóa sinh từ `DELIVERY_KEY`: nội du
 | `workers/services/telegramBroadcast.ts` | Hàng đợi phát thông báo SP mới/tồn kho và thông báo giao dịch cho khách |
 | `workers/services/telegramShop.ts` | Bot cửa hàng tương tác (duyệt SP, tìm kiếm, giỏ/xác nhận, ví, VietQR PNG, đơn hàng) |
 | `workers/services/audit.ts` | Ghi nhật ký hệ thống |
-| `workers/lib/` | Hàm dùng chung: hub, đăng nhập, mã hóa, giá, bảo hành, cài đặt, mã định danh |
+| `workers/lib/` | Hàm dùng chung: hub, đăng nhập, mã hóa, giá, bảo hành, cài đặt, mã định danh, tạo ảnh VietQR PNG |
 
 `index.ts` có sẵn hàm `queue()` nhưng chưa cấu hình Cloudflare Queues; đơn chuyển khoản được giao ngay khi nhận báo tiền từ hub (kèm `waitUntil` và cron mỗi phút làm lưới dự phòng).
 

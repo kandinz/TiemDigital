@@ -3,6 +3,7 @@ import { readHubPayment } from '../lib/hub.ts';
 import { createId } from '../lib/ids.ts';
 import { formatVnd } from '../lib/pricing.ts';
 import { getSetting } from '../lib/settings.ts';
+import { renderVietQrPng } from '../lib/vietqrPng.ts';
 import {
   getPublicProductById,
   getPublicVariantWithProduct,
@@ -21,7 +22,7 @@ import {
   formatVietnamTime,
   sanitizeInlineKeyboard,
   sendTelegramMessage,
-  sendTelegramPhotoUrl,
+  sendTelegramPhoto,
   type TelegramInlineButton,
   type TelegramInlineKeyboardMarkup,
 } from './notifications.ts';
@@ -32,7 +33,6 @@ import {
   type OrderRow,
 } from './orders.ts';
 import {
-  buildVietQrPngUrl,
   createTopupIntent,
   expireOverdueOrderById,
   expireOverdueOrdersForUser,
@@ -246,28 +246,26 @@ async function sendVietQrPaymentCard(
   intent: PaymentIntentRow,
   options: { title: string; orderCode?: string; orderId?: string },
 ): Promise<void> {
-  const qrPngUrl = buildVietQrPngUrl({
-    bankCode: intent.bank_code,
-    accountNumber: intent.account_number,
-    payableVnd: intent.payable_vnd,
-  });
   const payUrl = buildHttpsAdminUrl(env.APP_ORIGIN, `/pay/${encodeURIComponent(intent.id)}`);
   const expiresLabel = formatVietnamTime(intent.expires_at);
+  const heading = options.orderCode
+    ? `🏦 <b>THANH TOÁN ĐƠN</b> <code>${escapeTelegramHtml(options.orderCode)}</code>`
+    : `🏦 <b>${escapeTelegramHtml(options.title)}</b>`;
+  const autoNote =
+    intent.kind === 'wallet_topup'
+      ? '⚠️ Chuyển <b>đúng số tiền</b>, giữ nguyên nội dung — tự động cộng đủ vào ví.'
+      : '⚠️ Chuyển <b>đúng số tiền</b>, giữ nguyên nội dung — tự động giao hàng.';
 
   const lines = [
-    `🏦 <b>${escapeTelegramHtml(options.title)}</b>`,
+    heading,
     '',
-    ...(options.orderCode ? [`• <b>Mã đơn:</b> <code>${escapeTelegramHtml(options.orderCode)}</code>`] : []),
-    `• <b>Ngân hàng:</b> Nam A Bank (BIN <code>${escapeTelegramHtml(intent.bank_code)}</code>)`,
-    `• <b>Số tài khoản:</b> <code>${escapeTelegramHtml(intent.account_number)}</code>`,
-    `• <b>Chủ tài khoản:</b> ${escapeTelegramHtml(intent.account_name)}`,
-    `• <b>Số tiền chính xác:</b> <code>${intent.payable_vnd}</code> (<b>${escapeTelegramHtml(formatVnd(intent.payable_vnd))}</b>)`,
-    ...(intent.discount_vnd > 0
-      ? [`• <b>Ưu đãi / giữ mã:</b> Đã bớt ${escapeTelegramHtml(formatVnd(intent.discount_vnd))} để nhận diện tự động${intent.kind === 'wallet_topup' ? ' (sẽ bù lại đủ vào ví)' : ''}`]
-      : []),
-    `• <b>Hết hạn lúc:</b> ${expiresLabel}`,
+    '• <b>Ngân hàng:</b> Nam A Bank',
+    `• <b>STK:</b> <code>${escapeTelegramHtml(intent.account_number)}</code>`,
+    `• <b>Chủ TK:</b> ${escapeTelegramHtml(intent.account_name)}`,
+    `• <b>Số tiền:</b> <b>${escapeTelegramHtml(formatVnd(intent.payable_vnd))}</b> (<code>${intent.payable_vnd}</code>)`,
+    `• <b>Hết hạn:</b> ${expiresLabel}`,
     '',
-    '⚠️ Chuyển đúng <b>số tiền chính xác</b> (không sửa nội dung mặc định). Bot sẽ tự xác nhận & gửi hàng ngay khi tiền về!',
+    autoNote,
   ];
   const caption = lines.join('\n');
 
@@ -282,17 +280,43 @@ async function sendVietQrPaymentCard(
   ];
   const replyMarkup = sanitizeInlineKeyboard(rows);
 
-  const photoRes = await sendTelegramPhotoUrl(botToken, chatId, qrPngUrl, {
-    caption,
+  let qrPngBytes: ArrayBuffer | null = null;
+  try {
+    qrPngBytes = renderVietQrPng({
+      bankCode: intent.bank_code,
+      accountNumber: intent.account_number,
+      payableVnd: intent.payable_vnd,
+    });
+  } catch (error) {
+    console.warn('Failed to render VietQR PNG for Telegram payment card', {
+      intentId: intent.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  if (qrPngBytes) {
+    const safeId = (options.orderCode ?? intent.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const photoRes = await sendTelegramPhoto(botToken, chatId, qrPngBytes, {
+      caption,
+      parseMode: 'HTML',
+      fileName: `vietqr-${safeId}.png`,
+      contentType: 'image/png',
+      replyMarkup,
+    });
+    if (photoRes.ok) {
+      return;
+    }
+    console.warn('Telegram sendPhoto failed for VietQR payment card, falling back to text', {
+      intentId: intent.id,
+      status: photoRes.status,
+      error: photoRes.error,
+    });
+  }
+
+  await sendTelegramMessage(botToken, chatId, caption, {
     parseMode: 'HTML',
     replyMarkup,
   });
-  if (!photoRes.ok) {
-    await sendTelegramMessage(botToken, chatId, caption, {
-      parseMode: 'HTML',
-      replyMarkup,
-    });
-  }
 }
 
 async function renderHomeMenu(

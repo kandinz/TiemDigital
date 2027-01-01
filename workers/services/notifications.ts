@@ -690,49 +690,6 @@ export async function sendTelegramMessage(
 }
 
 /**
- * Gửi ảnh từ URL công khai (như VietQR PNG) qua Telegram sendPhoto, tự fallback bỏ HTML nếu lỗi parse.
- */
-export async function sendTelegramPhotoUrl(
-  botToken: string,
-  chatId: string,
-  photoUrl: string,
-  options?: {
-    caption?: string;
-    parseMode?: 'HTML';
-    replyMarkup?: TelegramInlineKeyboardMarkup;
-  },
-): Promise<TelegramApiResult> {
-  const cleanMarkup = sanitizeInlineKeyboard(options?.replyMarkup?.inline_keyboard);
-  const payload: Record<string, unknown> = {
-    chat_id: chatId,
-    photo: photoUrl,
-    ...(options?.caption ? { caption: options.caption } : {}),
-    ...(options?.parseMode && options?.caption ? { parse_mode: options.parseMode } : {}),
-    ...(cleanMarkup ? { reply_markup: cleanMarkup } : {}),
-  };
-
-  const firstAttempt = await postTelegramJson(botToken, 'sendPhoto', payload);
-  if (firstAttempt.ok) {
-    return { ok: true, status: firstAttempt.status };
-  }
-
-  if (options?.parseMode && options.caption && firstAttempt.status === 400 && /parse/i.test(firstAttempt.description ?? '')) {
-    const fallbackPayload: Record<string, unknown> = {
-      chat_id: chatId,
-      photo: photoUrl,
-      caption: truncateText(stripTelegramHtml(options.caption), 1024),
-      ...(cleanMarkup ? { reply_markup: cleanMarkup } : {}),
-    };
-    const retry = await postTelegramJson(botToken, 'sendPhoto', fallbackPayload);
-    return retry.ok
-      ? { ok: true, status: retry.status }
-      : { ok: false, status: retry.status, error: retry.description };
-  }
-
-  return { ok: false, status: firstAttempt.status, error: firstAttempt.description };
-}
-
-/**
  * Gửi ảnh bằng chứng qua Telegram sendPhoto, tự fallback sang chú thích thuần nếu lỗi HTML
  * và sang sendDocument nếu Telegram từ chối định dạng hoặc kích thước ảnh.
  */

@@ -101,19 +101,6 @@ export function buildVietQrUrl(params: {
   return `https://img.vietqr.io/image/${encodeURIComponent(bankCode)}-${encodeURIComponent(params.accountNumber)}-qr_only.svg?${query}`;
 }
 
-/** Ảnh VietQR định dạng PNG dành cho Telegram sendPhoto (không hỗ trợ SVG). */
-export function buildVietQrPngUrl(params: {
-  bankCode?: string;
-  accountNumber: string;
-  payableVnd: number;
-}): string {
-  const bankCode = params.bankCode || NAM_A_BANK_BIN;
-  const query = new URLSearchParams({
-    amount: String(params.payableVnd),
-  });
-  return `https://img.vietqr.io/image/${encodeURIComponent(bankCode)}-${encodeURIComponent(params.accountNumber)}-qr_only.png?${query}`;
-}
-
 /** Lưu phiếu thanh toán cho số tiền đã giữ. */
 export async function savePaymentIntent(
   db: D1Database,
