@@ -366,18 +366,12 @@ async function renderHomeMenu(
     ],
     [
       {
-        text: notifyEnabled ? '🔕 Tắt thông báo SP' : '🔔 Bật thông báo SP',
-        callback_data: 'tg:ntf',
-      },
-      {
         text: linked.status === 'active' ? '👤 Tài khoản' : '🔗 Kết nối Web',
         callback_data: linked.status === 'active' ? 'tg:acc' : 'tg:link',
       },
-    ],
-    [
       { text: '💬 Hỗ trợ', callback_data: 'tg:sup' },
-      ...(webUrl ? [{ text: '🌐 Mở Website', url: webUrl }] : []),
     ],
+    ...(webUrl ? [[{ text: '🌐 Mở Website', url: webUrl }]] : []),
   ];
 
   await replyOrEditMenu(target, lines.join('\n'), sanitizeInlineKeyboard(rows));

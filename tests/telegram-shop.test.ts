@@ -492,6 +492,16 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
 
     // Two unlinked subscribers; third will opt out
     await sendTgUpdate(msgUpdate('/start', CUSTOMER_CHAT_ID, 'sub_one'));
+    const homeMenuMarkup = JSON.stringify(
+      tgCalls
+        .filter((c) => c.method === 'sendMessage' && String(c.body?.chat_id) === String(CUSTOMER_CHAT_ID))
+        .at(-1)?.body?.reply_markup ?? {},
+    );
+    expect(homeMenuMarkup).not.toContain('tg:ntf');
+    expect(homeMenuMarkup).not.toContain('thông báo SP');
+    expect(homeMenuMarkup).toContain('tg:cats:0');
+    expect(homeMenuMarkup).toContain('tg:sup');
+    expect(homeMenuMarkup).toContain('https://tiemdigital.pages.dev/');
     await sendTgUpdate(msgUpdate('/start', OTHER_CHAT_ID, 'sub_two'));
     await sendTgUpdate(msgUpdate('/notify', OTHER_CHAT_ID, 'sub_two'));
 
