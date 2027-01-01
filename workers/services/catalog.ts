@@ -147,6 +147,38 @@ export async function listPublicCategories(db: D1Database): Promise<PublicCatego
 }
 
 /**
+ * Lấy thông tin một danh mục công khai đang bật theo ID kèm số lượng sản phẩm chưa ẩn.
+ */
+export async function getPublicCategoryById(
+  db: D1Database,
+  id: string,
+): Promise<PublicCategory | null> {
+  const row = await db
+    .prepare(
+      `SELECT c.id, c.slug, c.name, c.description, c.logo_url, c.sort_order,
+              (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.sale_status != 'archived') AS product_count
+       FROM categories c
+       WHERE c.id = ?1 AND c.is_active = 1`,
+    )
+    .bind(id)
+    .first();
+
+  if (!row) {
+    return null;
+  }
+
+  return {
+    id: String(row.id),
+    slug: String(row.slug),
+    name: String(row.name),
+    description: String(row.description ?? ''),
+    logoUrl: String(row.logo_url ?? ''),
+    sortOrder: Number(row.sort_order ?? 0),
+    productCount: Number(row.product_count ?? 0),
+  };
+}
+
+/**
  * Lấy danh sách sản phẩm công khai (không lộ giá vốn, số tồn kho hay tên NCC) kèm biến thể.
  */
 export async function listPublicProducts(

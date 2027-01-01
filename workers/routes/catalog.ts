@@ -2,14 +2,104 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../types.ts';
 import { getSetting } from '../lib/settings.ts';
 import {
+  getPublicCategoryById,
   getPublicProductBySlug,
   listPublicCategories,
   listPublicProducts,
 } from '../services/catalog.ts';
+import { buildHttpsAdminUrl } from '../services/notifications.ts';
 
 export const catalogRoutes = new Hono<AppEnv>();
 
 const LOGO_FILENAME_PATTERN = /^logo_[a-f0-9]+\.(png|jpg|webp|gif|svg)$/i;
+const RASTER_LOGO_PATH_PATTERN = /^\/api\/catalog\/media\/logo_[a-f0-9]+\.(png|jpe?g|webp)$/i;
+const PREVIEW_BOT_UA_PATTERN =
+  /telegrambot|twitterbot|facebookexternalhit|whatsapp|discordbot|slackbot|bot|crawler|spider|preview|curl|wget/i;
+
+/** Escape ký tự HTML đặc biệt khi sinh thẻ meta OpenGraph. */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Chuẩn hóa URL ảnh raster công khai (PNG/JPEG/WebP) để Telegram hiển thị ảnh thu nhỏ xem trước. */
+function resolvePreviewImageUrl(
+  appOrigin: string | undefined,
+  requestUrl: string,
+  rawLogoUrl: string,
+): string | null {
+  const trimmed = rawLogoUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (RASTER_LOGO_PATH_PATTERN.test(trimmed)) {
+    return buildHttpsAdminUrl(appOrigin, trimmed) ?? new URL(trimmed, requestUrl).toString();
+  }
+  if (trimmed.startsWith('https://')) {
+    try {
+      const parsed = new URL(trimmed);
+      if (/\.(svg|gif)$/i.test(parsed.pathname)) {
+        return null;
+      }
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+catalogRoutes.get('/categories/:id/preview', async (c) => {
+  const category = await getPublicCategoryById(c.env.DB, c.req.param('id'));
+  if (!category) {
+    return c.json({ error: 'Category not found' }, 404);
+  }
+
+  const categoryPath = `/?category=${encodeURIComponent(category.slug)}`;
+  const categoryWebUrl =
+    buildHttpsAdminUrl(c.env.APP_ORIGIN, categoryPath) ??
+    new URL(categoryPath, c.req.url).toString();
+  const ua = c.req.header('user-agent') ?? '';
+  if (!PREVIEW_BOT_UA_PATTERN.test(ua) && /^Mozilla\//i.test(ua)) {
+    return c.redirect(categoryWebUrl, 302);
+  }
+
+  const imageUrl = resolvePreviewImageUrl(c.env.APP_ORIGIN, c.req.url, category.logoUrl);
+  const rawDescription = category.description.trim();
+  const description = rawDescription
+    ? rawDescription.length > 160
+      ? `${rawDescription.slice(0, 159)}…`
+      : rawDescription
+    : category.productCount > 0
+      ? `${category.productCount} sản phẩm đang mở bán tại Tiệm Digital`
+      : 'Danh mục sản phẩm tại Tiệm Digital';
+
+  const metaTags = [
+    '<meta charset="utf-8">',
+    `<title>${escapeHtml(category.name)} — Tiệm Digital</title>`,
+    '<meta property="og:type" content="website">',
+    '<meta property="og:site_name" content="Tiệm Digital">',
+    `<meta property="og:title" content="${escapeHtml(category.name)}">`,
+    `<meta property="og:description" content="${escapeHtml(description)}">`,
+    ...(imageUrl ? [`<meta property="og:image" content="${escapeHtml(imageUrl)}">`] : []),
+    '<meta name="twitter:card" content="summary">',
+  ];
+
+  const html = `<!doctype html><html lang="vi"><head>${metaTags.join('')}</head><body><p><a href="${escapeHtml(categoryWebUrl)}">Mở danh mục ${escapeHtml(category.name)} trên Tiệm Digital</a></p></body></html>`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=300',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; img-src 'self' https:; style-src 'unsafe-inline'",
+    },
+  });
+});
 
 catalogRoutes.get('/media/:fileName', async (c) => {
   const fileName = c.req.param('fileName');

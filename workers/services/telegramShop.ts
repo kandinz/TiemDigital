@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Env } from '../types.ts';
 import { readHubPayment } from '../lib/hub.ts';
 import { createId } from '../lib/ids.ts';
@@ -10,6 +11,7 @@ import {
   listPublicCategories,
   listPublicProducts,
   normalizeVietnameseSearch,
+  type PublicCategory,
   type PublicProductDetail,
   type PublicProductSummary,
   type PublicProductVariant,
@@ -17,7 +19,6 @@ import {
 import {
   answerCallbackQuery,
   buildHttpsAdminUrl,
-  editMessageCaption,
   editMessageText,
   escapeTelegramHtml,
   formatVietnamTime,
@@ -26,6 +27,7 @@ import {
   sendTelegramPhoto,
   type TelegramInlineButton,
   type TelegramInlineKeyboardMarkup,
+  type TelegramLinkPreviewOptions,
 } from './notifications.ts';
 import {
   createOrder,
@@ -61,19 +63,6 @@ const CATEGORIES_PAGE_SIZE = 80;
 const STATE_TTL_MS = 15 * 60 * 1000;
 const QUICK_TOPUP_AMOUNTS = [20_000, 50_000, 100_000, 200_000, 500_000];
 const INTERNAL_RASTER_LOGO_PATTERN = /^\/api\/catalog\/media\/(logo_[a-f0-9]+\.(png|jpe?g|webp))$/i;
-const TELEGRAM_LOGO_MAX_BYTES = 5 * 1024 * 1024;
-const TELEGRAM_LOGO_FETCH_TIMEOUT_MS = 4000;
-const TELEGRAM_PHOTO_MIME_BY_EXT: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  webp: 'image/webp',
-};
-const TELEGRAM_PHOTO_EXT_BY_MIME: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-};
 
 const FULFILLMENT_LABELS: Record<string, string> = {
   stock: 'Giao tự động (kho riêng)',
@@ -152,7 +141,6 @@ interface ReplyTarget {
   chatId: string;
   editMessageId?: number;
   canEditText: boolean;
-  canEditCaption?: boolean;
 }
 
 function extractChatUser(
@@ -240,11 +228,13 @@ async function replyOrEditMenu(
   target: ReplyTarget,
   text: string,
   replyMarkup?: TelegramInlineKeyboardMarkup,
+  linkPreview?: TelegramLinkPreviewOptions,
 ): Promise<void> {
   if (target.canEditText && target.editMessageId) {
     const edited = await editMessageText(target.botToken, target.chatId, target.editMessageId, text, {
       parseMode: 'HTML',
       replyMarkup,
+      linkPreview,
     });
     if (edited.ok) {
       return;
@@ -253,6 +243,7 @@ async function replyOrEditMenu(
   await sendTelegramMessage(target.botToken, target.chatId, text, {
     parseMode: 'HTML',
     replyMarkup,
+    linkPreview,
   });
 }
 
@@ -395,73 +386,45 @@ async function renderHomeMenu(
 }
 
 /**
- * Tải ảnh logo danh mục dạng PNG/JPEG/WebP từ KV nội bộ hoặc URL HTTPS để gửi kèm Telegram sendPhoto.
+ * Tạo URL trang xem trước OpenGraph cho danh mục có logo PNG/JPEG/WebP để Telegram hiển thị ảnh thu nhỏ gọn gàng.
  */
-async function loadTelegramLogoImage(
-  env: Env,
-  logoUrl: string,
-): Promise<{ bytes: ArrayBuffer; contentType: string; fileName: string } | null> {
-  const trimmed = logoUrl.trim();
-  if (!trimmed) {
+function buildTelegramCategoryPreviewUrl(
+  appOrigin: string | undefined,
+  category: PublicCategory | undefined,
+): string | null {
+  if (!category) {
+    return null;
+  }
+  const logoUrl = category.logoUrl.trim();
+  if (!logoUrl) {
     return null;
   }
 
-  try {
-    const internalMatch = INTERNAL_RASTER_LOGO_PATTERN.exec(trimmed);
-    if (internalMatch) {
-      const fileName = internalMatch[1];
-      const ext = internalMatch[2].toLowerCase();
-      const stored = await env.TICKET_MEDIA.getWithMetadata<{ contentType?: string }>(
-        `logos/${fileName}`,
-        { type: 'arrayBuffer' },
-      );
-      if (!stored.value || stored.value.byteLength === 0 || stored.value.byteLength > TELEGRAM_LOGO_MAX_BYTES) {
-        return null;
-      }
-      const rawMime = (stored.metadata?.contentType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
-      if (rawMime && !TELEGRAM_PHOTO_EXT_BY_MIME[rawMime]) {
-        return null;
-      }
-      const contentType = TELEGRAM_PHOTO_EXT_BY_MIME[rawMime]
-        ? rawMime
-        : TELEGRAM_PHOTO_MIME_BY_EXT[ext];
-      if (!contentType) {
-        return null;
-      }
-      return { bytes: stored.value, contentType, fileName };
-    }
-
-    if (trimmed.startsWith('https://')) {
-      const parsed = new URL(trimmed);
+  let logoVersion: string | null = null;
+  const internalMatch = INTERNAL_RASTER_LOGO_PATTERN.exec(logoUrl);
+  if (internalMatch) {
+    logoVersion = internalMatch[1].replace(/\.[^.]+$/, '');
+  } else if (logoUrl.startsWith('https://')) {
+    try {
+      const parsed = new URL(logoUrl);
       if (/\.(svg|gif)$/i.test(parsed.pathname)) {
         return null;
       }
-      const response = await fetch(parsed.toString(), {
-        redirect: 'follow',
-        signal: AbortSignal.timeout(TELEGRAM_LOGO_FETCH_TIMEOUT_MS),
-      });
-      if (!response.ok) {
-        return null;
-      }
-      const mime = (response.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
-      const ext = TELEGRAM_PHOTO_EXT_BY_MIME[mime];
-      if (!ext) {
-        return null;
-      }
-      const bytes = await response.arrayBuffer();
-      if (bytes.byteLength === 0 || bytes.byteLength > TELEGRAM_LOGO_MAX_BYTES) {
-        return null;
-      }
-      return { bytes, contentType: mime, fileName: `category-logo.${ext}` };
+      logoVersion = createHash('sha256').update(logoUrl).digest('hex').slice(0, 12);
+    } catch {
+      return null;
     }
-  } catch (error) {
-    console.warn('Failed to load category logo for Telegram', {
-      logoUrl: trimmed,
-      error: error instanceof Error ? error.message : String(error),
-    });
   }
 
-  return null;
+  if (!logoVersion) {
+    return null;
+  }
+
+  const versionParam = `${logoVersion}_${category.productCount}`;
+  return buildHttpsAdminUrl(
+    appOrigin,
+    `/api/catalog/categories/${encodeURIComponent(category.id)}/preview?v=${encodeURIComponent(versionParam)}`,
+  );
 }
 
 async function renderCategories(env: Env, target: ReplyTarget, page: number): Promise<void> {
@@ -498,22 +461,20 @@ async function renderCategories(env: Env, target: ReplyTarget, page: number): Pr
     rows.push(nav);
   }
   rows.push([
-    { text: '📋 Tất cả sản phẩm', callback_data: 'tg:all:0' },
     { text: '🔎 Tìm kiếm', callback_data: 'tg:search' },
+    { text: '🏠 Menu chính', callback_data: 'tg:home' },
   ]);
-  rows.push([{ text: '🏠 Menu chính', callback_data: 'tg:home' }]);
 
   await replyOrEditMenu(target, lines.join('\n'), sanitizeInlineKeyboard(rows));
 }
 
 async function renderProductList(
-  env: Env,
+  _env: Env,
   target: ReplyTarget,
   options: {
     title: string;
     description?: string;
-    logoUrl?: string;
-    editCaptionInPlace?: boolean;
+    previewUrl?: string | null;
     products: PublicProductSummary[];
     page: number;
     pageCallbackPrefix: string;
@@ -566,43 +527,15 @@ async function renderProductList(
 
   const text = lines.join('\n');
   const replyMarkup = sanitizeInlineKeyboard(rows);
-
-  if (options.editCaptionInPlace && target.canEditCaption && target.editMessageId) {
-    const edited = await editMessageCaption(
-      target.botToken,
-      target.chatId,
-      target.editMessageId,
-      text,
-      { parseMode: 'HTML', replyMarkup },
-    );
-    if (edited.ok) {
-      return;
-    }
-  }
-
-  if (options.logoUrl?.trim()) {
-    const logo = await loadTelegramLogoImage(env, options.logoUrl);
-    if (logo) {
-      const photoRes = await sendTelegramPhoto(target.botToken, target.chatId, logo.bytes, {
-        caption: text,
-        parseMode: 'HTML',
-        fileName: logo.fileName,
-        contentType: logo.contentType,
-        replyMarkup,
-        fallbackToDocument: false,
-      });
-      if (photoRes.ok) {
-        return;
+  const linkPreview: TelegramLinkPreviewOptions | undefined = options.previewUrl
+    ? {
+        url: options.previewUrl,
+        preferSmallMedia: true,
+        showAboveText: true,
       }
-      console.warn('Telegram sendPhoto failed for category logo, falling back to text', {
-        logoUrl: options.logoUrl.trim(),
-        status: photoRes.status,
-        error: photoRes.error,
-      });
-    }
-  }
+    : undefined;
 
-  await replyOrEditMenu(target, text, replyMarkup);
+  await replyOrEditMenu(target, text, replyMarkup, linkPreview);
 }
 
 async function renderProductDetail(
@@ -1201,7 +1134,6 @@ export async function handleTelegramShopMessage(
     botToken,
     chatId: chatUser.chatId,
     canEditText: false,
-    canEditCaption: false,
   };
 
   const text = (message.text ?? '').trim();
@@ -1506,7 +1438,6 @@ export async function handleTelegramShopCallback(
     chatId: chatUser.chatId,
     editMessageId: message?.message_id,
     canEditText: Boolean(message?.text && !message?.photo),
-    canEditCaption: Boolean(message?.photo),
   };
 
   if (data === 'tg:noop') {
@@ -1549,8 +1480,7 @@ export async function handleTelegramShopCallback(
     await renderProductList(env, target, {
       title: category?.name ?? 'Danh mục sản phẩm',
       description: category?.description,
-      logoUrl: category?.logoUrl,
-      editCaptionInPlace: Boolean(target.canEditCaption && target.editMessageId),
+      previewUrl: buildTelegramCategoryPreviewUrl(env.APP_ORIGIN, category),
       products,
       page,
       pageCallbackPrefix: `tg:cat:${catId}`,

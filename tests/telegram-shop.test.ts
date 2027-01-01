@@ -136,10 +136,7 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
   function lastSentText(chatId: number | string = CUSTOMER_CHAT_ID): string {
     const matching = tgCalls.filter(
       (c) =>
-        (c.method === 'sendMessage' ||
-          c.method === 'editMessageText' ||
-          c.method === 'editMessageCaption' ||
-          c.method === 'sendPhoto') &&
+        (c.method === 'sendMessage' || c.method === 'editMessageText' || c.method === 'sendPhoto') &&
         String(c.body?.chat_id ?? c.formData?.get('chat_id') ?? '') === String(chatId),
     );
     const last = matching.at(-1);
@@ -225,19 +222,7 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
     expect(lastSentText()).toContain('6 Tháng');
   });
 
-  it('shows all active categories on one screen and sends category logo photo with text fallback', async () => {
-    const pngHeader = new Uint8Array([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-    ]);
-    await ctx.env.TICKET_MEDIA.put('logos/logo_a1b2c3d4.png', pngHeader, {
-      metadata: { contentType: 'image/png' },
-    });
-    await ctx.env.TICKET_MEDIA.put(
-      'logos/logo_deadbeef.svg',
-      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>',
-      { metadata: { contentType: 'image/svg+xml' } },
-    );
-
+  it('shows all active categories without all-products button and uses compact small-media preview for raster logos', async () => {
     const pngCatRes = await adminBrowser.sendJson('POST', '/api/admin/categories', {
       slug: 'cat-logo-png',
       name: 'Danh mục PNG',
@@ -268,19 +253,17 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
       expect(extraRes.status).toBe(201);
     }
 
-    for (let i = 1; i <= 9; i += 1) {
-      const prodRes = await adminBrowser.sendJson('POST', '/api/admin/products', {
-        categoryId: pngCatId,
-        slug: `png-prod-${i}`,
-        name: `PNG Prod ${i}`,
-        fulfillmentMode: 'manual',
-        pricingMode: 'fixed',
-        costVnd: 10000,
-        priceVnd: 20000 + i * 1000,
-        saleStatus: 'active',
-      });
-      expect(prodRes.status).toBe(201);
-    }
+    const prodRes = await adminBrowser.sendJson('POST', '/api/admin/products', {
+      categoryId: pngCatId,
+      slug: 'png-prod-1',
+      name: 'PNG Prod 1',
+      fulfillmentMode: 'manual',
+      pricingMode: 'fixed',
+      costVnd: 10000,
+      priceVnd: 25000,
+      saleStatus: 'active',
+    });
+    expect(prodRes.status).toBe(201);
 
     tgCalls.length = 0;
     await sendTgUpdate(msgUpdate('/shop'));
@@ -293,58 +276,62 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
     expect(allCatMarkup).toContain('Extra Cat 5 (0)');
     expect(allCatMarkup).not.toContain('tg:cats:1');
     expect(allCatMarkup).not.toContain('1/2');
+    expect(allCatMarkup).not.toContain('tg:all:0');
+    expect(allCatMarkup).not.toContain('Tất cả sản phẩm');
+    expect(allCatMarkup).toContain('tg:search');
+    expect(allCatMarkup).toContain('tg:home');
 
     tgCalls.length = 0;
     await sendTgUpdate(cbUpdate(`tg:cat:${pngCatId}:0`));
-    const logoPhotoCall = tgCalls.find((c) => c.method === 'sendPhoto');
-    expect(logoPhotoCall).toBeTruthy();
-    expect(logoPhotoCall?.formData).toBeTruthy();
-    expect(logoPhotoCall?.formData?.get('parse_mode')).toBe('HTML');
-    const logoBlob: unknown = logoPhotoCall?.formData?.get('photo');
-    expect(logoBlob).toBeInstanceOf(Blob);
-    if (!(logoBlob instanceof Blob)) {
-      throw new Error('Expected category logo photo to be a Blob');
-    }
-    expect(logoBlob.type).toBe('image/png');
-    expect(Array.from(new Uint8Array(await logoBlob.arrayBuffer()))).toEqual(Array.from(pngHeader));
-    const logoCaption = String(logoPhotoCall?.formData?.get('caption') ?? '');
-    expect(logoCaption).toContain('Danh mục PNG');
-    expect(logoCaption).toContain('Mô tả logo PNG');
-    const logoMarkup = String(logoPhotoCall?.formData?.get('reply_markup') ?? '');
-    expect(logoMarkup).toContain('PNG Prod 1');
-    expect(logoMarkup).toContain(`tg:cat:${pngCatId}:1`);
-    expect(logoMarkup).toContain('tg:cats:0');
-
-    tgCalls.length = 0;
-    await sendTgUpdate(cbUpdate(`tg:cat:${pngCatId}:1`, { photo: true }));
-    expect(tgCalls.some((c) => c.method === 'editMessageCaption')).toBe(true);
+    const catEditCall = tgCalls.find((c) => c.method === 'editMessageText');
+    expect(catEditCall).toBeTruthy();
     expect(tgCalls.some((c) => c.method === 'sendPhoto')).toBe(false);
-    expect(lastSentText()).toContain('trang 2/2');
+    expect(tgCalls.some((c) => c.method === 'sendDocument')).toBe(false);
+    const previewOpts = catEditCall?.body?.link_preview_options as Record<string, unknown> | undefined;
+    expect(previewOpts?.is_disabled).toBe(false);
+    expect(previewOpts?.prefer_small_media).toBe(true);
+    expect(previewOpts?.show_above_text).toBe(true);
+    const previewUrl = String(previewOpts?.url ?? '');
+    expect(previewUrl).toMatch(
+      new RegExp(`^https://tiemdigital\\.pages\\.dev/api/catalog/categories/${pngCatId}/preview\\?v=logo_a1b2c3d4_1$`),
+    );
+
+    const parsedPreview = new URL(previewUrl);
+    const previewPath = `${parsedPreview.pathname}${parsedPreview.search}`;
+    const botRes = await send(ctx, previewPath, {
+      headers: { 'User-Agent': 'TelegramBot (like TwitterBot)' },
+    });
+    expect(botRes.status).toBe(200);
+    expect(botRes.headers.get('content-type')).toContain('text/html');
+    const html = await botRes.text();
+    expect(html).toContain('property="og:title" content="Danh mục PNG"');
+    expect(html).toContain('property="og:description" content="Mô tả logo PNG"');
+    expect(html).toContain(
+      'property="og:image" content="https://tiemdigital.pages.dev/api/catalog/media/logo_a1b2c3d4.png"',
+    );
+    expect(html).toContain('name="twitter:card" content="summary"');
+    expect(html).not.toContain('property="og:url"');
+
+    const browserRes = await send(ctx, previewPath, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      redirect: 'manual',
+    });
+    expect(browserRes.status).toBe(302);
+    expect(browserRes.headers.get('location')).toBe(
+      'https://tiemdigital.pages.dev/?category=cat-logo-png',
+    );
 
     tgCalls.length = 0;
     await sendTgUpdate(cbUpdate(`tg:cat:${svgCatId}:0`));
+    const svgEditCall = tgCalls.find((c) => c.method === 'editMessageText');
+    expect(svgEditCall).toBeTruthy();
     expect(tgCalls.some((c) => c.method === 'sendPhoto')).toBe(false);
-    expect(tgCalls.some((c) => c.method === 'sendDocument')).toBe(false);
-    expect(lastSentText()).toContain('Danh mục SVG');
-    expect(lastSentText()).toContain('Mô tả logo SVG');
+    expect(svgEditCall?.body?.link_preview_options).toEqual({ is_disabled: true });
 
-    tgBehavior = (method) => {
-      if (method === 'sendPhoto') {
-        return Response.json(
-          { ok: false, description: 'Bad Request: IMAGE_PROCESS_FAILED' },
-          { status: 400 },
-        );
-      }
-      return null;
-    };
     tgCalls.length = 0;
-    await sendTgUpdate(cbUpdate(`tg:cat:${pngCatId}:0`));
-    expect(tgCalls.some((c) => c.method === 'sendPhoto')).toBe(true);
-    expect(tgCalls.some((c) => c.method === 'sendDocument')).toBe(false);
-    expect(tgCalls.some((c) => c.method === 'editMessageText' || c.method === 'sendMessage')).toBe(
-      true,
-    );
-    expect(lastSentText()).toContain('Danh mục PNG');
+    await sendTgUpdate(cbUpdate('tg:cats:0'));
+    const backCall = tgCalls.find((c) => c.method === 'editMessageText');
+    expect(backCall?.body?.link_preview_options).toEqual({ is_disabled: true });
   });
 
   it('links and unlinks accounts in both directions (Web → Telegram and Telegram → Web) with single-use tokens', async () => {

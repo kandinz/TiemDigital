@@ -45,9 +45,16 @@ export interface TelegramInlineKeyboardMarkup {
   inline_keyboard: TelegramInlineButton[][];
 }
 
+export interface TelegramLinkPreviewOptions {
+  url: string;
+  preferSmallMedia?: boolean;
+  showAboveText?: boolean;
+}
+
 export interface SendTelegramOptions {
   parseMode?: 'HTML';
   replyMarkup?: TelegramInlineKeyboardMarkup;
+  linkPreview?: TelegramLinkPreviewOptions;
 }
 
 export interface SendTelegramPhotoOptions {
@@ -56,7 +63,6 @@ export interface SendTelegramPhotoOptions {
   replyMarkup?: TelegramInlineKeyboardMarkup;
   fileName: string;
   contentType: string;
-  fallbackToDocument?: boolean;
 }
 
 export interface TelegramAlertField {
@@ -651,6 +657,22 @@ export async function ensureTelegramWebhook(
   return { ok: true, url: webhookUrl };
 }
 
+/** Tạo đối tượng link_preview_options cho Telegram Bot API 7.0+ (tắt xem trước mặc định nếu không chỉ định URL HTTPS). */
+function buildLinkPreviewOptions(
+  linkPreview?: TelegramLinkPreviewOptions,
+): Record<string, unknown> {
+  const url = linkPreview?.url?.trim() ?? '';
+  if (url.startsWith('https://')) {
+    return {
+      is_disabled: false,
+      url,
+      ...(linkPreview?.preferSmallMedia ? { prefer_small_media: true } : {}),
+      ...(linkPreview?.showAboveText ? { show_above_text: true } : {}),
+    };
+  }
+  return { is_disabled: true };
+}
+
 /**
  * Gửi một tin nhắn qua Telegram Bot API, hỗ trợ HTML, nút bấm inline và tự fallback plain text nếu lỗi parse HTML.
  */
@@ -661,10 +683,11 @@ export async function sendTelegramMessage(
   options?: SendTelegramOptions,
 ): Promise<TelegramApiResult> {
   const cleanMarkup = sanitizeInlineKeyboard(options?.replyMarkup?.inline_keyboard);
+  const linkPreviewOptions = buildLinkPreviewOptions(options?.linkPreview);
   const payload: Record<string, unknown> = {
     chat_id: chatId,
     text,
-    disable_web_page_preview: true,
+    link_preview_options: linkPreviewOptions,
     ...(options?.parseMode ? { parse_mode: options.parseMode } : {}),
     ...(cleanMarkup ? { reply_markup: cleanMarkup } : {}),
   };
@@ -678,7 +701,7 @@ export async function sendTelegramMessage(
     const fallbackPayload: Record<string, unknown> = {
       chat_id: chatId,
       text: stripTelegramHtml(text),
-      disable_web_page_preview: true,
+      link_preview_options: linkPreviewOptions,
       ...(cleanMarkup ? { reply_markup: cleanMarkup } : {}),
     };
     const retry = await postTelegramJson(botToken, 'sendMessage', fallbackPayload);
@@ -727,7 +750,7 @@ export async function sendTelegramPhoto(
       : { ok: false, status: retry.status, error: retry.description };
   }
 
-  if (firstAttempt.status === 400 && options.fallbackToDocument !== false) {
+  if (firstAttempt.status === 400) {
     const docAttempt = await postTelegramFormData(
       botToken,
       'sendDocument',
@@ -781,11 +804,12 @@ export async function editMessageText(
   const replyMarkup = options?.replyMarkup
     ? sanitizeInlineKeyboard(options.replyMarkup.inline_keyboard) ?? { inline_keyboard: [] }
     : undefined;
+  const linkPreviewOptions = buildLinkPreviewOptions(options?.linkPreview);
   const payload: Record<string, unknown> = {
     chat_id: chatId,
     message_id: messageId,
     text,
-    disable_web_page_preview: true,
+    link_preview_options: linkPreviewOptions,
     ...(options?.parseMode ? { parse_mode: options.parseMode } : {}),
     ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
   };
@@ -800,53 +824,10 @@ export async function editMessageText(
       chat_id: chatId,
       message_id: messageId,
       text: stripTelegramHtml(text),
-      disable_web_page_preview: true,
+      link_preview_options: linkPreviewOptions,
       ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     };
     const retry = await postTelegramJson(botToken, 'editMessageText', fallbackPayload);
-    if (retry.ok || /message is not modified/i.test(retry.description ?? '')) {
-      return { ok: true, status: retry.status };
-    }
-    return { ok: false, status: retry.status, error: retry.description };
-  }
-
-  return { ok: false, status: firstAttempt.status, error: firstAttempt.description };
-}
-
-/**
- * Cập nhật chú thích (caption) và bàn phím inline của tin nhắn ảnh trên Telegram.
- */
-export async function editMessageCaption(
-  botToken: string,
-  chatId: string | number,
-  messageId: number,
-  caption: string,
-  options?: SendTelegramOptions,
-): Promise<TelegramApiResult> {
-  const replyMarkup = options?.replyMarkup
-    ? sanitizeInlineKeyboard(options.replyMarkup.inline_keyboard) ?? { inline_keyboard: [] }
-    : undefined;
-  const payload: Record<string, unknown> = {
-    chat_id: chatId,
-    message_id: messageId,
-    caption,
-    ...(options?.parseMode ? { parse_mode: options.parseMode } : {}),
-    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-  };
-
-  const firstAttempt = await postTelegramJson(botToken, 'editMessageCaption', payload);
-  if (firstAttempt.ok || /message is not modified/i.test(firstAttempt.description ?? '')) {
-    return { ok: true, status: firstAttempt.status };
-  }
-
-  if (options?.parseMode && firstAttempt.status === 400 && /parse/i.test(firstAttempt.description ?? '')) {
-    const fallbackPayload: Record<string, unknown> = {
-      chat_id: chatId,
-      message_id: messageId,
-      caption: truncateText(stripTelegramHtml(caption), 1024),
-      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-    };
-    const retry = await postTelegramJson(botToken, 'editMessageCaption', fallbackPayload);
     if (retry.ok || /message is not modified/i.test(retry.description ?? '')) {
       return { ok: true, status: retry.status };
     }
