@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
-  BellRing,
   Check,
   ChevronRight,
   Copy,
@@ -55,7 +54,6 @@ interface TelegramAccountStatus {
   telegramUsername: string;
   telegramName: string;
   chatId: string | null;
-  notifyProducts: boolean;
   linkedAt: number | null;
 }
 
@@ -577,28 +575,6 @@ export function AccountHub({
     }
   };
 
-  const handleToggleTelegramNotify = async () => {
-    if (!tgStatus || !tgStatus.linked || tgBusy) return;
-    const nextValue = !tgStatus.notifyProducts;
-    setTgBusy(true);
-    try {
-      await apiRequest('/api/account/telegram/preferences', {
-        method: 'PATCH',
-        body: JSON.stringify({ notifyProducts: nextValue }),
-      });
-      setTgStatus({ ...tgStatus, notifyProducts: nextValue });
-      showToast(
-        nextValue
-          ? 'Đã bật thông báo sản phẩm mới & tồn kho.'
-          : 'Đã tắt thông báo sản phẩm mới & tồn kho.',
-      );
-    } catch (err) {
-      showError(err, 'Không thể cập nhật tùy chọn thông báo.');
-    } finally {
-      setTgBusy(false);
-    }
-  };
-
   const handleConfirmTelegramUnlink = async () => {
     if (tgBusy) return;
     setTgBusy(true);
@@ -803,7 +779,7 @@ export function AccountHub({
         <h2 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
           Kết nối Telegram
         </h2>
-        <div className="card-surface divide-y divide-zinc-200/70 overflow-hidden dark:divide-zinc-800/80">
+        <div className="card-surface overflow-hidden">
           <div className="flex min-h-[60px] flex-wrap items-center gap-3 px-3.5 py-3 sm:px-4">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300">
               <Send className="h-4.5 w-4.5" />
@@ -867,31 +843,6 @@ export function AccountHub({
               </button>
             )}
           </div>
-
-          {tgStatus?.linked && (
-            <button
-              type="button"
-              disabled={tgBusy}
-              onClick={() => void handleToggleTelegramNotify()}
-              className="flex min-h-[52px] w-full cursor-pointer items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 sm:px-4 dark:hover:bg-white/[0.04]"
-            >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300">
-                <BellRing className="h-4.5 w-4.5" />
-              </span>
-              <span className="min-w-0 flex-1 text-sm font-medium text-zinc-950 dark:text-zinc-100">
-                Thông báo sản phẩm mới &amp; thêm tồn kho
-              </span>
-              <span
-                className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                  tgStatus.notifyProducts
-                    ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
-                    : 'bg-zinc-500/10 text-zinc-600 dark:bg-zinc-700/60 dark:text-zinc-300'
-                }`}
-              >
-                {tgStatus.notifyProducts ? 'Đang bật' : 'Đang tắt'}
-              </span>
-            </button>
-          )}
         </div>
       </section>
 
