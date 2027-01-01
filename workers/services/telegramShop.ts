@@ -17,6 +17,7 @@ import {
 import {
   answerCallbackQuery,
   buildHttpsAdminUrl,
+  editMessageCaption,
   editMessageText,
   escapeTelegramHtml,
   formatVietnamTime,
@@ -56,8 +57,23 @@ import {
 import { getWalletBalance, listWalletLedger } from './wallet.ts';
 
 const PAGE_SIZE = 8;
+const CATEGORIES_PAGE_SIZE = 80;
 const STATE_TTL_MS = 15 * 60 * 1000;
 const QUICK_TOPUP_AMOUNTS = [20_000, 50_000, 100_000, 200_000, 500_000];
+const INTERNAL_RASTER_LOGO_PATTERN = /^\/api\/catalog\/media\/(logo_[a-f0-9]+\.(png|jpe?g|webp))$/i;
+const TELEGRAM_LOGO_MAX_BYTES = 5 * 1024 * 1024;
+const TELEGRAM_LOGO_FETCH_TIMEOUT_MS = 4000;
+const TELEGRAM_PHOTO_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+};
+const TELEGRAM_PHOTO_EXT_BY_MIME: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+};
 
 const FULFILLMENT_LABELS: Record<string, string> = {
   stock: 'Giao tự động (kho riêng)',
@@ -136,6 +152,7 @@ interface ReplyTarget {
   chatId: string;
   editMessageId?: number;
   canEditText: boolean;
+  canEditCaption?: boolean;
 }
 
 function extractChatUser(
@@ -377,18 +394,90 @@ async function renderHomeMenu(
   await replyOrEditMenu(target, lines.join('\n'), sanitizeInlineKeyboard(rows));
 }
 
+/**
+ * Tải ảnh logo danh mục dạng PNG/JPEG/WebP từ KV nội bộ hoặc URL HTTPS để gửi kèm Telegram sendPhoto.
+ */
+async function loadTelegramLogoImage(
+  env: Env,
+  logoUrl: string,
+): Promise<{ bytes: ArrayBuffer; contentType: string; fileName: string } | null> {
+  const trimmed = logoUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  try {
+    const internalMatch = INTERNAL_RASTER_LOGO_PATTERN.exec(trimmed);
+    if (internalMatch) {
+      const fileName = internalMatch[1];
+      const ext = internalMatch[2].toLowerCase();
+      const stored = await env.TICKET_MEDIA.getWithMetadata<{ contentType?: string }>(
+        `logos/${fileName}`,
+        { type: 'arrayBuffer' },
+      );
+      if (!stored.value || stored.value.byteLength === 0 || stored.value.byteLength > TELEGRAM_LOGO_MAX_BYTES) {
+        return null;
+      }
+      const rawMime = (stored.metadata?.contentType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+      if (rawMime && !TELEGRAM_PHOTO_EXT_BY_MIME[rawMime]) {
+        return null;
+      }
+      const contentType = TELEGRAM_PHOTO_EXT_BY_MIME[rawMime]
+        ? rawMime
+        : TELEGRAM_PHOTO_MIME_BY_EXT[ext];
+      if (!contentType) {
+        return null;
+      }
+      return { bytes: stored.value, contentType, fileName };
+    }
+
+    if (trimmed.startsWith('https://')) {
+      const parsed = new URL(trimmed);
+      if (/\.(svg|gif)$/i.test(parsed.pathname)) {
+        return null;
+      }
+      const response = await fetch(parsed.toString(), {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(TELEGRAM_LOGO_FETCH_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const mime = (response.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+      const ext = TELEGRAM_PHOTO_EXT_BY_MIME[mime];
+      if (!ext) {
+        return null;
+      }
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength === 0 || bytes.byteLength > TELEGRAM_LOGO_MAX_BYTES) {
+        return null;
+      }
+      return { bytes, contentType: mime, fileName: `category-logo.${ext}` };
+    }
+  } catch (error) {
+    console.warn('Failed to load category logo for Telegram', {
+      logoUrl: trimmed,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  return null;
+}
+
 async function renderCategories(env: Env, target: ReplyTarget, page: number): Promise<void> {
   const categories = await listPublicCategories(env.DB);
-  const totalPages = Math.max(1, Math.ceil(categories.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(categories.length / CATEGORIES_PAGE_SIZE));
   const safePage = Math.min(Math.max(0, page), totalPages - 1);
-  const slice = categories.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+  const slice = categories.slice(safePage * CATEGORIES_PAGE_SIZE, (safePage + 1) * CATEGORIES_PAGE_SIZE);
 
   const lines = [
     '🗂️ <b>DANH MỤC SẢN PHẨM</b>',
     '',
     categories.length === 0
       ? 'Hiện chưa có danh mục nào đang mở bán.'
-      : `Chọn danh mục bên dưới để xem sản phẩm (trang ${safePage + 1}/${totalPages}):`,
+      : totalPages > 1
+        ? `Chọn danh mục bên dưới để xem sản phẩm (trang ${safePage + 1}/${totalPages}):`
+        : 'Chọn danh mục bên dưới để xem sản phẩm:',
   ];
 
   const rows: TelegramInlineButton[][] = [];
@@ -418,10 +507,13 @@ async function renderCategories(env: Env, target: ReplyTarget, page: number): Pr
 }
 
 async function renderProductList(
-  _env: Env,
+  env: Env,
   target: ReplyTarget,
   options: {
     title: string;
+    description?: string;
+    logoUrl?: string;
+    editCaptionInPlace?: boolean;
     products: PublicProductSummary[];
     page: number;
     pageCallbackPrefix: string;
@@ -436,13 +528,18 @@ async function renderProductList(
   const safePage = Math.min(Math.max(0, options.page), totalPages - 1);
   const slice = sorted.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
 
-  const lines = [
-    `🛍️ <b>${escapeTelegramHtml(options.title)}</b>`,
+  const lines = [`🛍️ <b>${escapeTelegramHtml(options.title)}</b>`];
+  if (options.description?.trim()) {
+    lines.push(escapeTelegramHtml(truncateLabel(options.description, 250)));
+  }
+  lines.push(
     '',
     sorted.length === 0
       ? 'Chưa có sản phẩm phù hợp.'
-      : `Tìm thấy <b>${sorted.length}</b> sản phẩm (trang ${safePage + 1}/${totalPages}). Bấm vào sản phẩm để xem chi tiết & mua ngay:`,
-  ];
+      : totalPages > 1
+        ? `Tìm thấy <b>${sorted.length}</b> sản phẩm (trang ${safePage + 1}/${totalPages}). Bấm vào sản phẩm để xem chi tiết & mua ngay:`
+        : `Tìm thấy <b>${sorted.length}</b> sản phẩm. Bấm vào sản phẩm để xem chi tiết & mua ngay:`,
+  );
 
   const rows: TelegramInlineButton[][] = slice.map((prod) => [
     {
@@ -467,7 +564,45 @@ async function renderProductList(
     { text: '🔎 Tìm kiếm', callback_data: 'tg:search' },
   ]);
 
-  await replyOrEditMenu(target, lines.join('\n'), sanitizeInlineKeyboard(rows));
+  const text = lines.join('\n');
+  const replyMarkup = sanitizeInlineKeyboard(rows);
+
+  if (options.editCaptionInPlace && target.canEditCaption && target.editMessageId) {
+    const edited = await editMessageCaption(
+      target.botToken,
+      target.chatId,
+      target.editMessageId,
+      text,
+      { parseMode: 'HTML', replyMarkup },
+    );
+    if (edited.ok) {
+      return;
+    }
+  }
+
+  if (options.logoUrl?.trim()) {
+    const logo = await loadTelegramLogoImage(env, options.logoUrl);
+    if (logo) {
+      const photoRes = await sendTelegramPhoto(target.botToken, target.chatId, logo.bytes, {
+        caption: text,
+        parseMode: 'HTML',
+        fileName: logo.fileName,
+        contentType: logo.contentType,
+        replyMarkup,
+        fallbackToDocument: false,
+      });
+      if (photoRes.ok) {
+        return;
+      }
+      console.warn('Telegram sendPhoto failed for category logo, falling back to text', {
+        logoUrl: options.logoUrl.trim(),
+        status: photoRes.status,
+        error: photoRes.error,
+      });
+    }
+  }
+
+  await replyOrEditMenu(target, text, replyMarkup);
 }
 
 async function renderProductDetail(
@@ -1066,6 +1201,7 @@ export async function handleTelegramShopMessage(
     botToken,
     chatId: chatUser.chatId,
     canEditText: false,
+    canEditCaption: false,
   };
 
   const text = (message.text ?? '').trim();
@@ -1370,6 +1506,7 @@ export async function handleTelegramShopCallback(
     chatId: chatUser.chatId,
     editMessageId: message?.message_id,
     canEditText: Boolean(message?.text && !message?.photo),
+    canEditCaption: Boolean(message?.photo),
   };
 
   if (data === 'tg:noop') {
@@ -1411,6 +1548,9 @@ export async function handleTelegramShopCallback(
     if (callbackId) await answerCallbackQuery(botToken, callbackId);
     await renderProductList(env, target, {
       title: category?.name ?? 'Danh mục sản phẩm',
+      description: category?.description,
+      logoUrl: category?.logoUrl,
+      editCaptionInPlace: Boolean(target.canEditCaption && target.editMessageId),
       products,
       page,
       pageCallbackPrefix: `tg:cat:${catId}`,

@@ -56,6 +56,7 @@ export interface SendTelegramPhotoOptions {
   replyMarkup?: TelegramInlineKeyboardMarkup;
   fileName: string;
   contentType: string;
+  fallbackToDocument?: boolean;
 }
 
 export interface TelegramAlertField {
@@ -726,7 +727,7 @@ export async function sendTelegramPhoto(
       : { ok: false, status: retry.status, error: retry.description };
   }
 
-  if (firstAttempt.status === 400) {
+  if (firstAttempt.status === 400 && options.fallbackToDocument !== false) {
     const docAttempt = await postTelegramFormData(
       botToken,
       'sendDocument',
@@ -803,6 +804,49 @@ export async function editMessageText(
       ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     };
     const retry = await postTelegramJson(botToken, 'editMessageText', fallbackPayload);
+    if (retry.ok || /message is not modified/i.test(retry.description ?? '')) {
+      return { ok: true, status: retry.status };
+    }
+    return { ok: false, status: retry.status, error: retry.description };
+  }
+
+  return { ok: false, status: firstAttempt.status, error: firstAttempt.description };
+}
+
+/**
+ * Cập nhật chú thích (caption) và bàn phím inline của tin nhắn ảnh trên Telegram.
+ */
+export async function editMessageCaption(
+  botToken: string,
+  chatId: string | number,
+  messageId: number,
+  caption: string,
+  options?: SendTelegramOptions,
+): Promise<TelegramApiResult> {
+  const replyMarkup = options?.replyMarkup
+    ? sanitizeInlineKeyboard(options.replyMarkup.inline_keyboard) ?? { inline_keyboard: [] }
+    : undefined;
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    message_id: messageId,
+    caption,
+    ...(options?.parseMode ? { parse_mode: options.parseMode } : {}),
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  };
+
+  const firstAttempt = await postTelegramJson(botToken, 'editMessageCaption', payload);
+  if (firstAttempt.ok || /message is not modified/i.test(firstAttempt.description ?? '')) {
+    return { ok: true, status: firstAttempt.status };
+  }
+
+  if (options?.parseMode && firstAttempt.status === 400 && /parse/i.test(firstAttempt.description ?? '')) {
+    const fallbackPayload: Record<string, unknown> = {
+      chat_id: chatId,
+      message_id: messageId,
+      caption: truncateText(stripTelegramHtml(caption), 1024),
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    };
+    const retry = await postTelegramJson(botToken, 'editMessageCaption', fallbackPayload);
     if (retry.ok || /message is not modified/i.test(retry.description ?? '')) {
       return { ok: true, status: retry.status };
     }

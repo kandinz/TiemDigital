@@ -136,7 +136,10 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
   function lastSentText(chatId: number | string = CUSTOMER_CHAT_ID): string {
     const matching = tgCalls.filter(
       (c) =>
-        (c.method === 'sendMessage' || c.method === 'editMessageText' || c.method === 'sendPhoto') &&
+        (c.method === 'sendMessage' ||
+          c.method === 'editMessageText' ||
+          c.method === 'editMessageCaption' ||
+          c.method === 'sendPhoto') &&
         String(c.body?.chat_id ?? c.formData?.get('chat_id') ?? '') === String(chatId),
     );
     const last = matching.at(-1);
@@ -220,6 +223,128 @@ describe('Telegram storefront sync, 2-way account linking, checkout & broadcasts
     await sendTgUpdate(cbUpdate(`tg:v:${varRow!.id}`));
     expect(lastSentText()).toContain('199.000₫');
     expect(lastSentText()).toContain('6 Tháng');
+  });
+
+  it('shows all active categories on one screen and sends category logo photo with text fallback', async () => {
+    const pngHeader = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]);
+    await ctx.env.TICKET_MEDIA.put('logos/logo_a1b2c3d4.png', pngHeader, {
+      metadata: { contentType: 'image/png' },
+    });
+    await ctx.env.TICKET_MEDIA.put(
+      'logos/logo_deadbeef.svg',
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>',
+      { metadata: { contentType: 'image/svg+xml' } },
+    );
+
+    const pngCatRes = await adminBrowser.sendJson('POST', '/api/admin/categories', {
+      slug: 'cat-logo-png',
+      name: 'Danh mục PNG',
+      description: 'Mô tả logo PNG',
+      logoUrl: '/api/catalog/media/logo_a1b2c3d4.png',
+      isActive: true,
+    });
+    expect(pngCatRes.status).toBe(201);
+    const { id: pngCatId } = (await pngCatRes.json()) as { id: string };
+
+    const svgCatRes = await adminBrowser.sendJson('POST', '/api/admin/categories', {
+      slug: 'cat-logo-svg',
+      name: 'Danh mục SVG',
+      description: 'Mô tả logo SVG',
+      logoUrl: '/api/catalog/media/logo_deadbeef.svg',
+      isActive: true,
+    });
+    expect(svgCatRes.status).toBe(201);
+    const { id: svgCatId } = (await svgCatRes.json()) as { id: string };
+
+    for (let i = 1; i <= 5; i += 1) {
+      const extraRes = await adminBrowser.sendJson('POST', '/api/admin/categories', {
+        slug: `cat-extra-${i}`,
+        name: `Extra Cat ${i}`,
+        description: '',
+        isActive: true,
+      });
+      expect(extraRes.status).toBe(201);
+    }
+
+    for (let i = 1; i <= 9; i += 1) {
+      const prodRes = await adminBrowser.sendJson('POST', '/api/admin/products', {
+        categoryId: pngCatId,
+        slug: `png-prod-${i}`,
+        name: `PNG Prod ${i}`,
+        fulfillmentMode: 'manual',
+        pricingMode: 'fixed',
+        costVnd: 10000,
+        priceVnd: 20000 + i * 1000,
+        saleStatus: 'active',
+      });
+      expect(prodRes.status).toBe(201);
+    }
+
+    tgCalls.length = 0;
+    await sendTgUpdate(msgUpdate('/shop'));
+    const allCatText = lastSentText();
+    const allCatMarkup = JSON.stringify(tgCalls.at(-1)?.body?.reply_markup ?? {});
+    expect(allCatText).toContain('DANH MỤC SẢN PHẨM');
+    expect(allCatText).not.toContain('trang 1/');
+    expect(allCatMarkup).toContain(`tg:cat:${pngCatId}:0`);
+    expect(allCatMarkup).toContain(`tg:cat:${svgCatId}:0`);
+    expect(allCatMarkup).toContain('Extra Cat 5 (0)');
+    expect(allCatMarkup).not.toContain('tg:cats:1');
+    expect(allCatMarkup).not.toContain('1/2');
+
+    tgCalls.length = 0;
+    await sendTgUpdate(cbUpdate(`tg:cat:${pngCatId}:0`));
+    const logoPhotoCall = tgCalls.find((c) => c.method === 'sendPhoto');
+    expect(logoPhotoCall).toBeTruthy();
+    expect(logoPhotoCall?.formData).toBeTruthy();
+    expect(logoPhotoCall?.formData?.get('parse_mode')).toBe('HTML');
+    const logoBlob: unknown = logoPhotoCall?.formData?.get('photo');
+    expect(logoBlob).toBeInstanceOf(Blob);
+    if (!(logoBlob instanceof Blob)) {
+      throw new Error('Expected category logo photo to be a Blob');
+    }
+    expect(logoBlob.type).toBe('image/png');
+    expect(Array.from(new Uint8Array(await logoBlob.arrayBuffer()))).toEqual(Array.from(pngHeader));
+    const logoCaption = String(logoPhotoCall?.formData?.get('caption') ?? '');
+    expect(logoCaption).toContain('Danh mục PNG');
+    expect(logoCaption).toContain('Mô tả logo PNG');
+    const logoMarkup = String(logoPhotoCall?.formData?.get('reply_markup') ?? '');
+    expect(logoMarkup).toContain('PNG Prod 1');
+    expect(logoMarkup).toContain(`tg:cat:${pngCatId}:1`);
+    expect(logoMarkup).toContain('tg:cats:0');
+
+    tgCalls.length = 0;
+    await sendTgUpdate(cbUpdate(`tg:cat:${pngCatId}:1`, { photo: true }));
+    expect(tgCalls.some((c) => c.method === 'editMessageCaption')).toBe(true);
+    expect(tgCalls.some((c) => c.method === 'sendPhoto')).toBe(false);
+    expect(lastSentText()).toContain('trang 2/2');
+
+    tgCalls.length = 0;
+    await sendTgUpdate(cbUpdate(`tg:cat:${svgCatId}:0`));
+    expect(tgCalls.some((c) => c.method === 'sendPhoto')).toBe(false);
+    expect(tgCalls.some((c) => c.method === 'sendDocument')).toBe(false);
+    expect(lastSentText()).toContain('Danh mục SVG');
+    expect(lastSentText()).toContain('Mô tả logo SVG');
+
+    tgBehavior = (method) => {
+      if (method === 'sendPhoto') {
+        return Response.json(
+          { ok: false, description: 'Bad Request: IMAGE_PROCESS_FAILED' },
+          { status: 400 },
+        );
+      }
+      return null;
+    };
+    tgCalls.length = 0;
+    await sendTgUpdate(cbUpdate(`tg:cat:${pngCatId}:0`));
+    expect(tgCalls.some((c) => c.method === 'sendPhoto')).toBe(true);
+    expect(tgCalls.some((c) => c.method === 'sendDocument')).toBe(false);
+    expect(tgCalls.some((c) => c.method === 'editMessageText' || c.method === 'sendMessage')).toBe(
+      true,
+    );
+    expect(lastSentText()).toContain('Danh mục PNG');
   });
 
   it('links and unlinks accounts in both directions (Web → Telegram and Telegram → Web) with single-use tokens', async () => {
