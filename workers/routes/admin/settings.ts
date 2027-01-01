@@ -62,6 +62,9 @@ const settingsUpdateSchema = z
     supportTelegramUrl: z.string().max(300).optional(),
     supportMessengerUrl: z.string().max(300).optional(),
     telegramAlertsEnabled: z.boolean().optional(),
+    telegramShopEnabled: z.boolean().optional(),
+    telegramBroadcastEnabled: z.boolean().optional(),
+    telegramBroadcastChannelId: z.string().max(80).optional(),
     telegramBotToken: z.string().max(200).optional(),
     telegramChatId: z.string().max(80).optional(),
     clearTelegramBotToken: z.boolean().optional(),
@@ -82,9 +85,13 @@ async function readSettings(db: D1Database, env: Env) {
     supportTelegramUrl,
     supportMessengerUrl,
     telegramAlertsEnabled,
+    telegramShopEnabled,
+    telegramBroadcastEnabled,
+    telegramBroadcastChannelId,
     dbTelegramToken,
     dbTelegramChatId,
     telegramBotUsername,
+    subStatsRow,
   ] = await Promise.all([
     getSetting<number>(db, 'pricing.default_margin_pct', 15),
     getSetting<number>(db, 'pricing.usd_vnd_rate', 25_500),
@@ -95,9 +102,20 @@ async function readSettings(db: D1Database, env: Env) {
     getSetting<string>(db, 'support.telegram_url', ''),
     getSetting<string>(db, 'support.messenger_url', ''),
     getSetting<boolean>(db, 'alerts.telegram_enabled', true),
+    getSetting<boolean>(db, 'telegram.shop_enabled', true),
+    getSetting<boolean>(db, 'telegram.broadcast_enabled', true),
+    getSetting<string>(db, 'telegram.broadcast_channel_id', ''),
     getEncryptedSetting(db, 'alerts.telegram_bot_token', env.DELIVERY_KEY),
     getSetting<string>(db, 'alerts.telegram_chat_id', ''),
     getSetting<string>(db, 'alerts.telegram_bot_username', ''),
+    db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN is_blocked = 0 THEN 1 ELSE 0 END) AS active_subscribers,
+           SUM(CASE WHEN user_id IS NOT NULL THEN 1 ELSE 0 END) AS linked_users
+         FROM telegram_subscribers`,
+      )
+      .first<{ active_subscribers: number | null; linked_users: number | null }>(),
   ]);
 
   const envToken = (env.TELEGRAM_BOT_TOKEN ?? '').trim();
@@ -114,10 +132,15 @@ async function readSettings(db: D1Database, env: Env) {
     supportTelegramUrl,
     supportMessengerUrl,
     telegramAlertsEnabled,
+    telegramShopEnabled,
+    telegramBroadcastEnabled,
+    telegramBroadcastChannelId,
     telegramChatId: effectiveChatId,
     telegramHasBotToken: tokenSource !== 'none',
     telegramBotUsername,
     telegramTokenSource: tokenSource,
+    telegramSubscriberCount: Number(subStatsRow?.active_subscribers ?? 0),
+    telegramLinkedCount: Number(subStatsRow?.linked_users ?? 0),
   };
 }
 
@@ -169,6 +192,19 @@ adminSettingsRoutes.put('/', async (c) => {
   if (d.telegramAlertsEnabled !== undefined) {
     plainUpdates.push({ key: 'alerts.telegram_enabled', value: d.telegramAlertsEnabled });
   }
+  if (d.telegramShopEnabled !== undefined) {
+    plainUpdates.push({ key: 'telegram.shop_enabled', value: d.telegramShopEnabled });
+  }
+  if (d.telegramBroadcastEnabled !== undefined) {
+    plainUpdates.push({ key: 'telegram.broadcast_enabled', value: d.telegramBroadcastEnabled });
+  }
+  if (d.telegramBroadcastChannelId !== undefined) {
+    const cleanChannelId = d.telegramBroadcastChannelId.trim();
+    if (cleanChannelId && !TELEGRAM_CHAT_ID_PATTERN.test(cleanChannelId)) {
+      return c.json({ error: 'Invalid Telegram broadcast channel ID format' }, 400);
+    }
+    plainUpdates.push({ key: 'telegram.broadcast_channel_id', value: cleanChannelId });
+  }
   if (d.telegramChatId !== undefined) {
     const cleanChatId = d.telegramChatId.trim();
     if (cleanChatId && !TELEGRAM_CHAT_ID_PATTERN.test(cleanChatId)) {
@@ -182,7 +218,14 @@ adminSettingsRoutes.put('/', async (c) => {
     return c.json({ error: 'Invalid Telegram bot token format' }, 400);
   }
 
-  const shouldDisableWebhook = Boolean(d.clearTelegramBotToken) || d.telegramAlertsEnabled === false;
+  const [currentAlertsEnabled, currentShopEnabled] = await Promise.all([
+    getSetting<boolean>(c.env.DB, 'alerts.telegram_enabled', true),
+    getSetting<boolean>(c.env.DB, 'telegram.shop_enabled', true),
+  ]);
+  const nextAlertsEnabled = d.telegramAlertsEnabled ?? currentAlertsEnabled;
+  const nextShopEnabled = d.telegramShopEnabled ?? currentShopEnabled;
+  const shouldDisableWebhook =
+    Boolean(d.clearTelegramBotToken) || (!nextAlertsEnabled && !nextShopEnabled);
   const previousToken = shouldDisableWebhook ? await resolveInputOrSavedBotToken(c.env) : '';
 
   const nowMs = Date.now();
@@ -199,10 +242,19 @@ adminSettingsRoutes.put('/', async (c) => {
     tasks.push(deleteSetting(c.env.DB, 'alerts.telegram_bot_token'));
     tasks.push(setSetting(c.env.DB, 'alerts.telegram_bot_username', '', admin.id, nowMs));
   } else if (trimmedToken) {
+    const botInfo = await fetchTelegramBotInfo(trimmedToken).catch(() => ({ ok: false, username: '' }));
     tasks.push(
       setEncryptedSetting(c.env.DB, 'alerts.telegram_bot_token', trimmedToken, c.env.DELIVERY_KEY, admin.id, nowMs),
     );
-    tasks.push(setSetting(c.env.DB, 'alerts.telegram_bot_username', '', admin.id, nowMs));
+    tasks.push(
+      setSetting(
+        c.env.DB,
+        'alerts.telegram_bot_username',
+        botInfo.ok ? (botInfo.username ?? '') : '',
+        admin.id,
+        nowMs,
+      ),
+    );
   }
 
   await Promise.all(tasks);
@@ -214,7 +266,7 @@ adminSettingsRoutes.put('/', async (c) => {
         await deleteTelegramWebhook(previousToken);
       }
       await deleteSetting(c.env.DB, TELEGRAM_WEBHOOK_STATE_KEY);
-    } else if (settings.telegramAlertsEnabled && settings.telegramHasBotToken && settings.telegramChatId) {
+    } else if ((settings.telegramAlertsEnabled || settings.telegramShopEnabled) && settings.telegramHasBotToken) {
       const effectiveToken = await resolveInputOrSavedBotToken(c.env);
       if (effectiveToken) {
         await ensureTelegramWebhook(c.env, effectiveToken, Boolean(trimmedToken));

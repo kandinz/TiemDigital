@@ -4,7 +4,9 @@ import type { AppEnv } from '../types.ts';
 import { fetchHubProfile, HUB_PAGES, hubPageUrl, isHubReady, isSignedByHub } from '../lib/hub.ts';
 import { claimAndFulfillPaidOrder } from '../services/orders.ts';
 import { settlePayment } from '../services/payments.ts';
+import { notifyCustomerWalletCredit } from '../services/telegramBroadcast.ts';
 import { saveHubProfile, userExists } from '../services/users.ts';
+import { getWalletBalance } from '../services/wallet.ts';
 
 const HUB_EVENT_FULFILL_WAIT_MS = 8_000;
 
@@ -39,9 +41,26 @@ hubRoutes.post('/events', async (c) => {
   if (!(await userExists(c.env.DB, event.data.userId))) {
     await saveHubProfile(c.env.DB, await fetchHubProfile(c.env, event.data.userId), nowMs);
   }
-  const { paidOrderId } = await settlePayment(c.env.DB, event.data, nowMs);
-  if (paidOrderId) {
-    const fulfillmentTask = claimAndFulfillPaidOrder(c.env, paidOrderId, nowMs);
+  const settled = await settlePayment(c.env.DB, event.data, nowMs);
+  if (settled.creditedWalletVnd > 0) {
+    const notifyWalletTask = (async () => {
+      const balanceAfterVnd = await getWalletBalance(c.env.DB, event.data.userId);
+      await notifyCustomerWalletCredit(c.env, {
+        userId: event.data.userId,
+        amountVnd: settled.creditedWalletVnd,
+        balanceAfterVnd,
+        note: settled.creditedNote ?? undefined,
+        nowMs,
+      });
+    })();
+    try {
+      c.executionCtx.waitUntil(notifyWalletTask);
+    } catch {
+      void notifyWalletTask;
+    }
+  }
+  if (settled.paidOrderId) {
+    const fulfillmentTask = claimAndFulfillPaidOrder(c.env, settled.paidOrderId, nowMs);
     try {
       c.executionCtx.waitUntil(fulfillmentTask);
     } catch {

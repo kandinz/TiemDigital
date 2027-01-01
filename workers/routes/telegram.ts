@@ -5,13 +5,15 @@ import { recordAuditLog } from '../services/audit.ts';
 import {
   answerCallbackQuery,
   appendTelegramResultFooter,
+  buildHttpsAdminUrl,
   buildTelegramAlertKeyboard,
   deriveTelegramWebhookSecret,
   editMessageReplyMarkup,
   editMessageText,
   escapeTelegramHtml,
   formatVietnamTime,
-  resolveTelegramAlertConfig,
+  resolveTelegramBotConfig,
+  sendTelegramMessage,
   verifyTelegramWebhookSecret,
   type TelegramInlineButton,
 } from '../services/notifications.ts';
@@ -21,31 +23,26 @@ import {
   syncSupplierBalance,
   syncSupplierOffersForProduct,
 } from '../services/suppliers.ts';
+import { notifyCustomerOrderUpdate } from '../services/telegramBroadcast.ts';
+import {
+  handleTelegramShopCallback,
+  handleTelegramShopMessage,
+  type TelegramCallbackQueryPayload,
+  type TelegramMessagePayload,
+} from '../services/telegramShop.ts';
 import { reconcileWallets } from '../services/wallet.ts';
 
 export const telegramRoutes = new Hono<AppEnv>();
 
 interface TelegramChatRef {
   id?: number | string;
+  type?: string;
   username?: string;
 }
 
 interface TelegramUpdatePayload {
-  callback_query?: {
-    id?: string;
-    data?: string;
-    from?: {
-      id?: number | string;
-      username?: string;
-      first_name?: string;
-      last_name?: string;
-    };
-    message?: {
-      message_id?: number;
-      text?: string;
-      chat?: TelegramChatRef;
-    };
-  };
+  message?: TelegramMessagePayload;
+  callback_query?: TelegramCallbackQueryPayload;
 }
 
 interface ProductCallbackRow {
@@ -253,10 +250,10 @@ async function handlePriceApproval(
 }
 
 /**
- * Webhook nhận thao tác bấm nút duyệt nhanh (inline keyboard) từ kênh Telegram quản trị.
+ * Webhook nhận cả tin nhắn mua hàng của khách (chat riêng) và thao tác bấm nút (shop `tg:*` + duyệt nhanh quản trị).
  */
 telegramRoutes.post('/webhook', async (c) => {
-  const config = await resolveTelegramAlertConfig(c.env);
+  const config = await resolveTelegramBotConfig(c.env);
   if (!config) {
     return c.json({ error: 'Telegram bot is not configured' }, 401);
   }
@@ -268,14 +265,68 @@ telegramRoutes.post('/webhook', async (c) => {
   }
 
   const update = (await c.req.json().catch(() => null)) as TelegramUpdatePayload | null;
-  const query = update?.callback_query;
+  if (!update) {
+    return c.json({ ok: true, ignored: true });
+  }
+
+  const nowMs = Date.now();
+  if (update.message) {
+    const chat = update.message.chat;
+    if (!chat || chat.id === undefined || chat.type !== 'private') {
+      return c.json({ ok: true, ignored: true });
+    }
+    if (!config.shopEnabled) {
+      const webUrl = buildHttpsAdminUrl(c.env.APP_ORIGIN, '/');
+      await sendTelegramMessage(
+        config.botToken,
+        String(chat.id),
+        '⏸️ Cửa hàng Telegram hiện đang tạm đóng bảo trì. Vui lòng đặt hàng trực tiếp trên website.',
+        webUrl
+          ? { replyMarkup: { inline_keyboard: [[{ text: '🌐 Mở Website', url: webUrl }]] } }
+          : undefined,
+      );
+      return c.json({ ok: true, shopDisabled: true });
+    }
+    try {
+      await handleTelegramShopMessage(c.env, config.botToken, update.message, nowMs);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error('Telegram shop message handler failed', { error: detail });
+    }
+    return c.json({ ok: true });
+  }
+
+  const query = update.callback_query;
   if (!query || !query.id) {
     return c.json({ ok: true, ignored: true });
   }
 
   const callbackId = query.id;
   const message = query.message;
-  if (!isAuthorizedChat(config.chatId, message?.chat)) {
+  const data = (query.data ?? '').trim();
+
+  if (data.startsWith('tg:')) {
+    if (!config.shopEnabled) {
+      await answerCallbackQuery(config.botToken, callbackId, {
+        text: '⏸️ Cửa hàng Telegram hiện đang tạm đóng. Vui lòng đặt hàng trên website.',
+        showAlert: true,
+      });
+      return c.json({ ok: true, shopDisabled: true });
+    }
+    try {
+      await handleTelegramShopCallback(c.env, config.botToken, query, nowMs);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error('Telegram shop callback failed', { data, error: detail });
+      await answerCallbackQuery(config.botToken, callbackId, {
+        text: '⚠️ Không xử lý được thao tác lúc này. Vui lòng thử lại.',
+        showAlert: true,
+      });
+    }
+    return c.json({ ok: true });
+  }
+
+  if (!config.alertsEnabled || !isAuthorizedChat(config.adminChatId, message?.chat)) {
     await answerCallbackQuery(config.botToken, callbackId, {
       text: '⛔ Kênh chat này không có quyền thực hiện thao tác.',
       showAlert: true,
@@ -286,9 +337,7 @@ telegramRoutes.post('/webhook', async (c) => {
   const chatId = message!.chat!.id!;
   const messageId = message?.message_id;
   const originalText = message?.text;
-  const data = (query.data ?? '').trim();
   const actorLabel = buildActorLabel(query.from);
-  const nowMs = Date.now();
   const vnTime = formatVietnamTime(nowMs);
 
   try {
@@ -502,6 +551,17 @@ telegramRoutes.post('/webhook', async (c) => {
 
       const nextStatus = await fulfillOrder(c.env, order.id);
       const waitingUnits = await countOrderWaitingUnits(c.env.DB, order.id);
+      if (nextStatus === 'delivered' || nextStatus === 'partial') {
+        const notifyTask = notifyCustomerOrderUpdate(c.env, order.id, {
+          heading: '📦 <b>CẬP NHẬT GIAO HÀNG ĐƠN HÀNG</b>',
+          nowMs,
+        });
+        try {
+          c.executionCtx.waitUntil(notifyTask);
+        } catch {
+          void notifyTask;
+        }
+      }
       await recordAuditLog(c.env.DB, {
         actorId: null,
         actorRole: 'admin',

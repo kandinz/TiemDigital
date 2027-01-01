@@ -61,9 +61,12 @@ Lưu ở bảng `system_settings`, đổi tại `/admin/settings`, có hiệu l�
 | `wallet.min_topup_vnd` | 10.000 | Nạp ví tối thiểu |
 | `wallet.max_topup_vnd` | 5.000.000 | Nạp ví tối đa |
 | `support.zalo_url`, `support.telegram_url`, `support.messenger_url` | trống | Nút hỗ trợ nổi trên web |
-| `alerts.telegram_enabled` | bật | Bật tắt cảnh báo Telegram |
+| `alerts.telegram_enabled` | bật | Bật tắt cảnh báo Telegram quản trị |
+| `telegram.shop_enabled` | bật | Bật tắt cửa hàng & mua hàng trên bot Telegram |
+| `telegram.broadcast_enabled` | bật | Bật tắt tự động báo sản phẩm mới & bổ sung tồn kho trên Telegram |
+| `telegram.broadcast_channel_id` | trống | Channel hoặc nhóm Telegram công khai nhận thông báo SP mới/tồn kho (tùy chọn) |
 | `alerts.telegram_bot_token` | trống | Token bot, đã mã hóa; ưu tiên hơn secret |
-| `alerts.telegram_chat_id` | trống | Nơi nhận cảnh báo; ưu tiên hơn secret |
+| `alerts.telegram_chat_id` | trống | Nơi nhận cảnh báo quản trị; ưu tiên hơn secret |
 
 ## Deploy
 
@@ -110,6 +113,7 @@ Pages thường xong trước Worker, nên có vài phút giao diện mới gọ
 | `workers/db/migrations/2026-12-30-logos-variants.sql` | Thêm logo và biến thể sản phẩm |
 | `workers/db/migrations/2026-12-30-offer-metadata.sql` | Thêm tên và giá gốc ở NCC |
 | `workers/db/migrations/2026-12-31-supplier-balance-meta.sql` | Thêm số dư gốc, tiền tệ gốc và lỗi đồng bộ số dư NCC |
+| `workers/db/migrations/2027-01-01-telegram-shop.sql` | Thêm bảng người theo dõi, mã liên kết Web ↔ Telegram, hàng đợi thông báo sản phẩm/tồn kho và index `user(telegramChatId)` |
 
 - Mỗi file chỉ chạy **một lần**. Không có bảng ghi lại file nào đã chạy; chạy lại sẽ báo `duplicate column name`.
 - Ba cột `bot_url`, `badge_color`, `sort_order` của bảng `suppliers` không có file riêng. Database tạo trước commit `853943a` phải thêm tay theo `schema.sql`.
@@ -137,9 +141,9 @@ Khi thêm thay đổi mới: sửa `schema.sql`, tạo file `workers/db/migratio
 
 | Lịch | Việc làm |
 | --- | --- |
-| Mỗi phút | Giao dự phòng tối đa 10 đơn đã nhận chuyển khoản nhưng còn cờ `fulfillment_due = 1`; đóng phiếu quá hạn và tự hủy đơn chuyển khoản chưa thanh toán tương ứng; hỏi lại tối đa 30 lần mua NCC đang chờ |
+| Mỗi phút | Giao dự phòng tối đa 10 đơn đã nhận chuyển khoản nhưng còn cờ `fulfillment_due = 1`; đóng phiếu quá hạn và tự hủy đơn chuyển khoản chưa thanh toán tương ứng; hỏi lại tối đa 30 lần mua NCC đang chờ; đồng bộ webhook Telegram khi cần và xả hàng đợi thông báo SP mới/tồn kho |
 | Mỗi 15 phút | Đồng bộ song song số dư ví NCC cùng giá vốn và tồn kho cho sản phẩm đang bán hoặc hết hàng |
-| 02:00 UTC (09:00 giờ Việt Nam) | Đối soát ví với sổ cái, xóa phiên đăng nhập hết hạn |
+| 02:00 UTC (09:00 giờ Việt Nam) | Đối soát ví với sổ cái, xóa phiên đăng nhập hết hạn, dọn mã liên kết Telegram hết hạn và lịch sử broadcast cũ |
 
 Việc hằng ngày đi nhờ lịch 15 phút, vì gói Cloudflare miễn phí chỉ có 5 lịch cho cả tài khoản.
 
@@ -158,11 +162,15 @@ Việc hằng ngày đi nhờ lịch 15 phút, vì gói Cloudflare miễn phí c
 
 Trước khi bật bán, mua thử một món rẻ nhất ở mỗi NCC. Adapter được dựng từ tài liệu API và test bằng dữ liệu giả lập, nên lần mua thật đầu tiên mới xác nhận được định dạng trả về.
 
-## Cảnh báo Telegram
+## Bot Telegram (quản trị & cửa hàng khách hàng)
 
 Cài ở `/admin/settings`: dán token bot, nhắn cho bot một tin, bấm dò Chat ID, lưu rồi gửi thử.
 
-Tin nhắn được định dạng bằng tiếng Việt dễ đọc (Telegram HTML) kèm nút mở nhanh trang quản trị khi `APP_ORIGIN` dùng HTTPS. Webhook `/api/telegram/webhook` được tự động đăng ký khi lưu cài đặt, bấm **Gửi tin thử**, hoặc khi gửi cảnh báo có nút bấm duyệt nhanh. Khi bấm **Dò Chat ID** mà gặp xung đột webhook (HTTP 409), hệ thống tự gỡ tạm webhook để đọc `getUpdates` rồi đăng ký lại ở bước lưu hoặc gửi thử.
+Chính bot này phục vụ đồng thời hai luồng:
+- **Quản trị (`alerts.telegram_chat_id`):** Cảnh báo vận hành tiếng Việt (HTML) và nút duyệt nhanh.
+- **Cửa hàng khách hàng (chat riêng `private`):** Đồng bộ danh mục, sản phẩm, biến thể, tồn kho, tìm kiếm, liên kết tài khoản Web ↔ Telegram 2 chiều (`/start link_<token>`, `/link <CODE>`, hoặc từ bot qua `/account?tg_link=<token>`), mua bằng ví hoặc VietQR PNG (ảnh QR dùng chung dữ liệu Hub), tự gửi mã hàng khi thanh toán xong và phát thông báo khi có sản phẩm mới hoặc bổ sung tồn kho (có chống spam restock 5 phút và hỗ trợ kênh công khai tùy chọn).
+
+Webhook `/api/telegram/webhook` (đăng ký cả `message` và `callback_query`, phiên bản trạng thái `2`) được tự động đăng ký khi lưu cài đặt, bấm **Gửi tin thử**, gọi `/api/account/telegram`, chạy cron mỗi phút hoặc khi gửi cảnh báo có nút bấm duyệt nhanh. Khi bấm **Dò Chat ID** mà gặp xung đột webhook (HTTP 409), hệ thống tự gỡ tạm webhook để đọc `getUpdates` rồi đăng ký lại ở bước lưu hoặc gửi thử.
 
 | Cảnh báo | Nghĩa | Thao tác nhanh trên Telegram |
 | --- | --- | --- |

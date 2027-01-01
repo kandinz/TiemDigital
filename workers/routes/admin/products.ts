@@ -8,6 +8,7 @@ import {
   AUTO_SUPPLIER_OOS_REASON,
   syncSupplierOffersForProduct,
 } from '../../services/suppliers.ts';
+import { dispatchProductBroadcast } from '../../services/telegramBroadcast.ts';
 import { normalizeLogoUrl } from './media.ts';
 
 export const adminProductRoutes = new Hono<AppEnv>();
@@ -478,12 +479,28 @@ adminProductRoutes.post('/', async (c) => {
     nowMs,
   });
 
+  if (d.saleStatus === 'active') {
+    const broadcastTask = dispatchProductBroadcast(c.env, {
+      kind: 'new_product',
+      productId: id,
+      nowMs,
+    });
+    try {
+      c.executionCtx.waitUntil(broadcastTask);
+    } catch {
+      void broadcastTask;
+    }
+  }
+
   return c.json({ id }, 201);
 });
 
 adminProductRoutes.put('/:id', async (c) => {
   const admin = c.get('user')!;
   const id = c.req.param('id');
+  const existingRow = await c.env.DB.prepare('SELECT sale_status FROM products WHERE id = ?1')
+    .bind(id)
+    .first<{ sale_status: string }>();
   const raw = await c.req.json();
   const parsed = productUpsertSchema.safeParse(raw);
   if (!parsed.success) {
@@ -568,6 +585,19 @@ adminProductRoutes.put('/:id', async (c) => {
     nowMs,
   });
 
+  if (existingRow?.sale_status === 'out_of_stock' && d.saleStatus === 'active') {
+    const broadcastTask = dispatchProductBroadcast(c.env, {
+      kind: 'restock',
+      productId: id,
+      nowMs,
+    });
+    try {
+      c.executionCtx.waitUntil(broadcastTask);
+    } catch {
+      void broadcastTask;
+    }
+  }
+
   return c.json({ ok: true });
 });
 
@@ -615,6 +645,19 @@ adminProductRoutes.patch('/:id/status', async (c) => {
     metadata: { name: existing.name, from: existing.sale_status, to: saleStatus },
     nowMs,
   });
+
+  if (existing.sale_status === 'out_of_stock' && saleStatus === 'active') {
+    const broadcastTask = dispatchProductBroadcast(c.env, {
+      kind: 'restock',
+      productId: id,
+      nowMs,
+    });
+    try {
+      c.executionCtx.waitUntil(broadcastTask);
+    } catch {
+      void broadcastTask;
+    }
+  }
 
   return c.json({ ok: true, saleStatus });
 });
@@ -717,6 +760,18 @@ adminProductRoutes.post('/:id/offers', async (c) => {
     .run();
 
   const reopened = await maybeReopenAutoOosProduct(c.env.DB, productId, nowMs);
+  if (reopened) {
+    const broadcastTask = dispatchProductBroadcast(c.env, {
+      kind: 'restock',
+      productId,
+      nowMs,
+    });
+    try {
+      c.executionCtx.waitUntil(broadcastTask);
+    } catch {
+      void broadcastTask;
+    }
+  }
   return c.json({ ok: true, id, reopened }, 201);
 });
 
@@ -742,7 +797,13 @@ adminProductRoutes.put('/:id/offers', async (c) => {
     return c.json({ error: 'Duplicate supplier product offers are not allowed' }, 400);
   }
   const nowMs = Date.now();
+  const prevStatusRow = await c.env.DB.prepare('SELECT sale_status FROM products WHERE id = ?1')
+    .bind(productId)
+    .first<{ sale_status: string }>();
   await syncProductOffers(c.env.DB, productId, parsed.data.offers, nowMs);
+  const nextStatusRow = await c.env.DB.prepare('SELECT sale_status FROM products WHERE id = ?1')
+    .bind(productId)
+    .first<{ sale_status: string }>();
   await recordAuditLog(c.env.DB, {
     actorId: admin.id,
     actorRole: 'admin',
@@ -752,6 +813,18 @@ adminProductRoutes.put('/:id/offers', async (c) => {
     metadata: { name: existing.name, offerCount: parsed.data.offers.length },
     nowMs,
   });
+  if (prevStatusRow?.sale_status === 'out_of_stock' && nextStatusRow?.sale_status === 'active') {
+    const broadcastTask = dispatchProductBroadcast(c.env, {
+      kind: 'restock',
+      productId,
+      nowMs,
+    });
+    try {
+      c.executionCtx.waitUntil(broadcastTask);
+    } catch {
+      void broadcastTask;
+    }
+  }
   return c.json({ ok: true, offerCount: parsed.data.offers.length });
 });
 

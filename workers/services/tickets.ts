@@ -17,7 +17,8 @@ import {
   type TelegramAlertField,
 } from './notifications.ts';
 import type { DeliveredItemRow, OrderItemRow } from './orders.ts';
-import { creditWalletAtomic } from './wallet.ts';
+import { notifyCustomerOrderUpdate, notifyCustomerWalletCredit } from './telegramBroadcast.ts';
+import { creditWalletAtomic, getWalletBalance } from './wallet.ts';
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
@@ -693,6 +694,24 @@ export async function resolveTicket(
     .prepare('SELECT * FROM tickets WHERE id = ?1')
     .bind(input.ticketId)
     .first<TicketRow>();
+
+  if (existing.order_id && (replacedItemId || input.action === 'manual_fulfill')) {
+    await notifyCustomerOrderUpdate(env, existing.order_id, {
+      heading: '🛡️ <b>ĐÃ XỬ LÝ TICKET &amp; CẬP NHẬT ĐƠN HÀNG</b>',
+      note,
+      nowMs,
+    });
+  }
+  if (creditedVnd > 0 && existing.user_id) {
+    const balanceAfterVnd = await getWalletBalance(db, existing.user_id);
+    await notifyCustomerWalletCredit(env, {
+      userId: existing.user_id,
+      amountVnd: creditedVnd,
+      balanceAfterVnd,
+      note: `Xử lý ticket ${existing.ticket_code}: ${note}`,
+      nowMs,
+    });
+  }
 
   return { ok: true, ticket: updated!, replacedItemId, creditedVnd };
 }

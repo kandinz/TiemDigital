@@ -4,6 +4,7 @@ import type { AppEnv } from '../../types.ts';
 import { decryptSecret, encryptSecret } from '../../lib/crypto.ts';
 import { createId } from '../../lib/ids.ts';
 import { recordAuditLog } from '../../services/audit.ts';
+import { dispatchProductBroadcast } from '../../services/telegramBroadcast.ts';
 
 export const adminStockRoutes = new Hono<AppEnv>();
 
@@ -60,9 +61,9 @@ adminStockRoutes.post('/import', async (c) => {
     return c.json({ error: 'Maximum 500 lines per import batch' }, 400);
   }
 
-  const product = await c.env.DB.prepare('SELECT id FROM products WHERE id = ?1')
+  const product = await c.env.DB.prepare('SELECT id, sale_status FROM products WHERE id = ?1')
     .bind(parsed.data.productId)
-    .first();
+    .first<{ id: string; sale_status: string }>();
   if (!product) {
     return c.json({ error: 'Product not found' }, 404);
   }
@@ -87,6 +88,19 @@ adminStockRoutes.post('/import', async (c) => {
     metadata: { importedCount: lines.length, unitCostVnd: parsed.data.costVnd },
     nowMs,
   });
+
+  if (product.sale_status === 'active') {
+    const broadcastTask = dispatchProductBroadcast(c.env, {
+      kind: 'restock',
+      productId: parsed.data.productId,
+      nowMs,
+    });
+    try {
+      c.executionCtx.waitUntil(broadcastTask);
+    } catch {
+      void broadcastTask;
+    }
+  }
 
   return c.json({ ok: true, importedCount: lines.length }, 201);
 });
@@ -210,6 +224,19 @@ adminStockRoutes.patch('/items/:id', async (c) => {
   const { payload, costVnd, status } = parsed.data;
   const encrypted = payload ? await encryptSecret(payload, c.env.DELIVERY_KEY) : null;
 
+  const beforeRow =
+    status === 'available'
+      ? await c.env.DB.prepare(
+          `SELECT s.product_id, p.sale_status,
+                  (SELECT COUNT(*) FROM stock_items s2 WHERE s2.product_id = s.product_id AND s2.status = 'available') AS avail_before
+           FROM stock_items s
+           JOIN products p ON p.id = s.product_id
+           WHERE s.id = ?1`,
+        )
+          .bind(id)
+          .first<{ product_id: string; sale_status: string; avail_before: number }>()
+      : null;
+
   const updated = await c.env.DB.prepare(
     `UPDATE stock_items
      SET payload_encrypted = COALESCE(?1, payload_encrypted),
@@ -236,6 +263,18 @@ adminStockRoutes.patch('/items/:id', async (c) => {
     entityId: id,
     metadata: { productId: updated.product_id, payloadChanged: Boolean(payload), costVnd, status },
   });
+
+  if (beforeRow && beforeRow.sale_status === 'active' && Number(beforeRow.avail_before) === 0) {
+    const broadcastTask = dispatchProductBroadcast(c.env, {
+      kind: 'restock',
+      productId: updated.product_id,
+    });
+    try {
+      c.executionCtx.waitUntil(broadcastTask);
+    } catch {
+      void broadcastTask;
+    }
+  }
   return c.json({ ok: true });
 });
 
@@ -253,6 +292,24 @@ adminStockRoutes.post('/items/bulk', async (c) => {
   }
   const { action } = parsed.data;
   const ids = [...new Set(parsed.data.ids)];
+  const beforeAvailByProduct = new Map<string, { saleStatus: string; availBefore: number }>();
+  if (action === 'mark_available') {
+    const preRows = await c.env.DB.prepare(
+      `SELECT DISTINCT s.product_id, p.sale_status,
+              (SELECT COUNT(*) FROM stock_items s2 WHERE s2.product_id = s.product_id AND s2.status = 'available') AS avail_before
+       FROM stock_items s
+       JOIN products p ON p.id = s.product_id
+       WHERE s.id IN (SELECT value FROM json_each(?1)) AND s.status = 'defective'`,
+    )
+      .bind(JSON.stringify(ids))
+      .all<{ product_id: string; sale_status: string; avail_before: number }>();
+    for (const row of preRows.results) {
+      beforeAvailByProduct.set(row.product_id, {
+        saleStatus: row.sale_status,
+        availBefore: Number(row.avail_before ?? 0),
+      });
+    }
+  }
   const where = `WHERE id IN (SELECT value FROM json_each(?1)) AND status IN ('available', 'defective') RETURNING id`;
   const statement =
     action === 'delete'
@@ -273,6 +330,26 @@ adminStockRoutes.post('/items/bulk', async (c) => {
       entityId: affectedIds.length === 1 ? affectedIds[0] : null,
       metadata: { action, count: affectedIds.length, ids: affectedIds },
     });
+
+    if (action === 'mark_available' && beforeAvailByProduct.size > 0) {
+      for (const [productId, info] of beforeAvailByProduct.entries()) {
+        if (info.saleStatus === 'active' && info.availBefore === 0) {
+          const check = await c.env.DB.prepare(
+            `SELECT COUNT(*) AS cnt FROM stock_items WHERE product_id = ?1 AND status = 'available'`,
+          )
+            .bind(productId)
+            .first<{ cnt: number }>();
+          if (Number(check?.cnt ?? 0) > 0) {
+            const broadcastTask = dispatchProductBroadcast(c.env, { kind: 'restock', productId });
+            try {
+              c.executionCtx.waitUntil(broadcastTask);
+            } catch {
+              void broadcastTask;
+            }
+          }
+        }
+      }
+    }
   }
   return c.json({ ok: true, affected: affectedIds.length, skipped: ids.length - affectedIds.length });
 });

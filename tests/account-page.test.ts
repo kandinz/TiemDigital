@@ -78,7 +78,7 @@ describe('AccountPage helpers', () => {
 });
 
 describe('AccountHub and GuestAccountView SSR rendering', () => {
-  it('renders customer hub without telegram notifications and with mobile support section', () => {
+  it('renders customer hub with Telegram connect section and mobile support section', () => {
     const html = renderToStaticMarkup(
       createElement(AccountHub, {
         user: {
@@ -109,9 +109,9 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
     expect(html).toContain('Đăng xuất');
     expect(html).not.toContain('href="/admin"');
 
-    expect(html).not.toContain('Thông báo Telegram');
-    expect(html).not.toContain('Chưa bật');
-    expect(html).not.toContain('Đã bật');
+    expect(html).toContain('Kết nối Telegram');
+    expect(html).toContain('Mua hàng &amp; thông báo qua Bot');
+    expect(html).toContain('Chưa kết nối');
     expect(html).not.toContain('Giao diện &amp; Hiển thị');
     expect(html).not.toContain('Chọn giao diện hiển thị');
 
@@ -153,8 +153,7 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
     expect(html).toContain('Admin');
     expect(html).toContain('href="/admin"');
     expect(html).not.toContain('Quản lý đơn hàng, kho');
-    expect(html).not.toContain('Thông báo Telegram');
-    expect(html).not.toContain('Đã bật');
+    expect(html).toContain('Kết nối Telegram');
     expect(html).not.toContain('987654321');
   });
 
@@ -180,6 +179,18 @@ describe('AccountHub and GuestAccountView SSR rendering', () => {
     expect(html).toContain('href="/legal/terms"');
     expect(html).toContain('href="/legal/privacy"');
     expect(html).toContain('href="/legal/warranty"');
+  });
+
+  it('shows pending Telegram link confirmation banner for guest users with tg_link token', () => {
+    const html = renderToStaticMarkup(
+      createElement(GuestAccountView, {
+        supportConfig: SAMPLE_SUPPORT,
+        pendingTelegramLinkToken: 'sample_tg_link_token_123',
+      }),
+    );
+
+    expect(html).toContain('hoàn tất kết nối Telegram');
+    expect(html).toContain('href="/auth"');
   });
 });
 

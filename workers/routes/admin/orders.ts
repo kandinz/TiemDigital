@@ -8,6 +8,7 @@ import { recordAuditLog } from '../../services/audit.ts';
 import { fulfillOrder } from '../../services/orders.ts';
 import { expireOverdueOrderById, expireOverduePaymentIntents } from '../../services/payments.ts';
 import { countCoveredUnits } from '../../services/suppliers.ts';
+import { notifyCustomerOrderUpdate } from '../../services/telegramBroadcast.ts';
 
 export const adminOrderRoutes = new Hono<AppEnv>();
 
@@ -133,6 +134,16 @@ adminOrderRoutes.post('/:id/retry-fulfillment', async (c) => {
   for (const item of items.results) {
     waitingUnits += (await countCoveredUnits(c.env.DB, item.id)).inFlight;
   }
+  if (status === 'delivered' || status === 'partial') {
+    const notifyTask = notifyCustomerOrderUpdate(c.env, id, {
+      heading: '📦 <b>CẬP NHẬT GIAO HÀNG ĐƠN HÀNG</b>',
+    });
+    try {
+      c.executionCtx.waitUntil(notifyTask);
+    } catch {
+      void notifyTask;
+    }
+  }
   return c.json({ ok: true, status, waitingUnits });
 });
 
@@ -223,6 +234,16 @@ adminOrderRoutes.post('/:id/manual-deliver', async (c) => {
     metadata: { orderItemId: item.id, deliveredCount: parsed.data.payloads.length },
     nowMs,
   });
+
+  const notifyTask = notifyCustomerOrderUpdate(c.env, orderId, {
+    heading: '📦 <b>ADMIN ĐÃ GIAO HÀNG CHO ĐƠN CỦA BẠN</b>',
+    nowMs,
+  });
+  try {
+    c.executionCtx.waitUntil(notifyTask);
+  } catch {
+    void notifyTask;
+  }
 
   return c.json({ ok: true, deliveredCount: parsed.data.payloads.length });
 });

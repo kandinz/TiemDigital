@@ -1,5 +1,9 @@
 import type { Env } from './types.ts';
-import { sendStructuredAdminAlert } from './services/notifications.ts';
+import {
+  ensureTelegramWebhook,
+  resolveTelegramBotConfig,
+  sendStructuredAdminAlert,
+} from './services/notifications.ts';
 import { fulfillPaidOrders } from './services/orders.ts';
 import { expireOverduePaymentIntents } from './services/payments.ts';
 import {
@@ -7,14 +11,21 @@ import {
   syncActiveSupplierBalances,
   syncActiveSupplierPrices,
 } from './services/suppliers.ts';
+import {
+  cleanupOldTelegramBroadcasts,
+  processPendingTelegramBroadcasts,
+} from './services/telegramBroadcast.ts';
+import { cleanupExpiredTelegramLinkTokens } from './services/telegramLink.ts';
 import { deleteExpiredSessions } from './services/users.ts';
 import { reconcileWallets } from './services/wallet.ts';
 
 const DAILY_JOB_UTC_HOUR = 2;
 
-/** Mỗi ngày một lần: đối soát sổ cái ví và dọn phiên hết hạn. */
+/** Mỗi ngày một lần: đối soát sổ cái ví, dọn phiên hết hạn và dữ liệu Telegram cũ. */
 async function runDailyJobs(env: Env, nowMs: number): Promise<void> {
   await deleteExpiredSessions(env.DB, nowMs);
+  await cleanupExpiredTelegramLinkTokens(env.DB, nowMs);
+  await cleanupOldTelegramBroadcasts(env.DB, nowMs);
   const report = await reconcileWallets(env.DB);
   if (!report.ok) {
     await sendStructuredAdminAlert(env, {
@@ -58,4 +69,18 @@ export async function handleScheduledCron(env: Env, cronExpr: string, scheduledM
   await fulfillPaidOrders(env);
   await expireOverduePaymentIntents(env.DB);
   await pollPendingSupplierPurchases(env);
+
+  const botConfig = await resolveTelegramBotConfig(env);
+  if (botConfig) {
+    if (env.APP_ORIGIN?.trim().startsWith('https://') && (botConfig.alertsEnabled || botConfig.shopEnabled)) {
+      await ensureTelegramWebhook(env, botConfig.botToken).catch((error) => {
+        console.warn('Scheduled Telegram webhook sync failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
+    if (botConfig.broadcastEnabled) {
+      await processPendingTelegramBroadcasts(env, scheduledMs, { maxSends: 25 });
+    }
+  }
 }

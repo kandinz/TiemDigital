@@ -1,12 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
+  BellRing,
   Check,
   ChevronRight,
   Copy,
   ExternalLink,
   FileText,
   LifeBuoy,
+  Link2,
   Lock,
   LogIn,
   LogOut,
@@ -18,6 +20,7 @@ import {
   Send,
   Shield,
   ShieldCheck,
+  Unplug,
   User,
   Wallet,
 } from 'lucide-react';
@@ -25,6 +28,7 @@ import { Modal } from '../components/Modal.tsx';
 import { apiRequest } from '../lib/api.ts';
 import { useAuth, type AuthUser } from '../lib/authContext.tsx';
 import { formatVnd } from '../lib/format.ts';
+import { rememberReturnPath } from '../lib/returnPath.ts';
 import { Link } from '../lib/router.tsx';
 import {
   buildExternalSupportChannels,
@@ -41,7 +45,47 @@ export interface AccountActivitySummary {
   totalTickets: number;
 }
 
-type ActiveSheet = 'profile' | 'signout' | null;
+type ActiveSheet = 'profile' | 'signout' | 'tg_link' | 'tg_unlink' | 'tg_confirm' | null;
+
+interface TelegramAccountStatus {
+  botConfigured: boolean;
+  botUsername: string;
+  shopEnabled: boolean;
+  linked: boolean;
+  telegramUsername: string;
+  telegramName: string;
+  chatId: string | null;
+  notifyProducts: boolean;
+  linkedAt: number | null;
+}
+
+interface TelegramLinkTokenInfo {
+  deepLinkUrl: string | null;
+  shortCode: string;
+  botUsername: string;
+  expiresAt: number;
+}
+
+interface TelegramLinkPreviewInfo {
+  chatId: string;
+  telegramUsername: string;
+  telegramName: string;
+  expiresAt: number;
+}
+
+function readTelegramLinkQueryToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  const token = new URLSearchParams(window.location.search).get('tg_link')?.trim() ?? '';
+  return token || null;
+}
+
+function clearTelegramLinkQueryToken(): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('tg_link')) return;
+  url.searchParams.delete('tg_link');
+  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+}
 
 const SUPPORT_CHANNEL_ICONS: Record<ExternalSupportChannel['key'], typeof MessageCircle> = {
   zalo: MessageCircle,
@@ -243,7 +287,21 @@ function AccountSkeleton() {
 }
 
 /** Giao diện tab tài khoản khi khách chưa đăng nhập, vẫn cho liên hệ hỗ trợ và xem chính sách. */
-export function GuestAccountView({ supportConfig }: { supportConfig?: SupportConfig }) {
+export function GuestAccountView({
+  supportConfig,
+  pendingTelegramLinkToken,
+}: {
+  supportConfig?: SupportConfig;
+  pendingTelegramLinkToken?: string | null;
+}) {
+  const queryToken = pendingTelegramLinkToken ?? readTelegramLinkQueryToken();
+
+  useEffect(() => {
+    if (queryToken) {
+      rememberReturnPath(`/account?tg_link=${encodeURIComponent(queryToken)}`);
+    }
+  }, [queryToken]);
+
   return (
     <div className="mx-auto max-w-2xl space-y-4 sm:space-y-5">
       <section className="hero-glow card-surface space-y-4 p-5 text-center sm:p-6">
@@ -253,6 +311,11 @@ export function GuestAccountView({ supportConfig }: { supportConfig?: SupportCon
         <h1 className="text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
           Tài khoản Tiệm Digital
         </h1>
+        {queryToken && (
+          <p className="mx-auto max-w-md rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3.5 py-2.5 text-xs font-medium text-cyan-800 dark:border-cyan-400/25 dark:bg-cyan-400/10 dark:text-cyan-200">
+            Đăng nhập hoặc tạo tài khoản xong hệ thống sẽ đưa bạn quay lại để hoàn tất kết nối Telegram.
+          </p>
+        )}
         <Link
           to="/auth"
           className="btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm sm:w-auto sm:min-w-[220px]"
@@ -311,11 +374,66 @@ export function AccountHub({
   const [saving, setSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [copiedUsername, setCopiedUsername] = useState(false);
+  const [tgStatus, setTgStatus] = useState<TelegramAccountStatus | null>(null);
+  const [tgTokenInfo, setTgTokenInfo] = useState<TelegramLinkTokenInfo | null>(null);
+  const [tgPreview, setTgPreview] = useState<TelegramLinkPreviewInfo | null>(null);
+  const [tgQueryToken, setTgQueryToken] = useState<string | null>(() => readTelegramLinkQueryToken());
+  const [tgBusy, setTgBusy] = useState(false);
+  const [copiedLinkCode, setCopiedLinkCode] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+
+  const loadTelegramStatus = useCallback(async () => {
+    try {
+      const res = await apiRequest<TelegramAccountStatus>('/api/account/telegram');
+      setTgStatus(res);
+      return res;
+    } catch {
+      return null;
+    }
+  }, []);
 
   useEffect(() => {
     void refreshMe();
-  }, [user.id, refreshMe]);
+    void loadTelegramStatus();
+  }, [user.id, refreshMe, loadTelegramStatus]);
+
+  useEffect(() => {
+    if (!tgQueryToken) return;
+    let active = true;
+    void apiRequest<{ ok: true; preview: TelegramLinkPreviewInfo }>(
+      `/api/account/telegram/link-preview?token=${encodeURIComponent(tgQueryToken)}`,
+    )
+      .then((res) => {
+        if (!active) return;
+        setTgPreview(res.preview);
+        setSheetError(null);
+        setActiveSheet('tg_confirm');
+      })
+      .catch((err) => {
+        if (!active) return;
+        showError(err, 'Liên kết Telegram đã hết hạn hoặc không hợp lệ.');
+        clearTelegramLinkQueryToken();
+        setTgQueryToken(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tgQueryToken]);
+
+  useEffect(() => {
+    if (activeSheet !== 'tg_link') return;
+    const timer = window.setInterval(() => {
+      void loadTelegramStatus().then((status) => {
+        if (status?.linked) {
+          setActiveSheet(null);
+          setTgTokenInfo(null);
+          void refreshMe();
+          showToast('Đã kết nối tài khoản Telegram thành công!');
+        }
+      });
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [activeSheet, loadTelegramStatus, refreshMe]);
 
   useEffect(() => {
     let active = true;
@@ -405,6 +523,94 @@ export function AccountHub({
     } catch (err) {
       showError(err, 'Không thể đăng xuất lúc này.');
       setSigningOut(false);
+    }
+  };
+
+  const handleOpenTelegramLinkModal = async () => {
+    setSheetError(null);
+    setTgBusy(true);
+    try {
+      const res = await apiRequest<TelegramLinkTokenInfo & { ok: true }>(
+        '/api/account/telegram/link-token',
+        { method: 'POST' },
+      );
+      setTgTokenInfo(res);
+      setActiveSheet('tg_link');
+    } catch (err) {
+      showError(err, 'Bot Telegram chưa sẵn sàng để kết nối.');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleCopyLinkCode = async () => {
+    if (!tgTokenInfo?.shortCode) return;
+    try {
+      await copyTextToClipboard(`/link ${tgTokenInfo.shortCode}`);
+      setCopiedLinkCode(true);
+      window.setTimeout(() => setCopiedLinkCode(false), 1500);
+      showToast('Đã sao chép lệnh liên kết.');
+    } catch (err) {
+      showError(err, 'Không thể sao chép lệnh liên kết.');
+    }
+  };
+
+  const handleConfirmTelegramFromWeb = async () => {
+    if (!tgQueryToken || tgBusy) return;
+    setTgBusy(true);
+    setSheetError(null);
+    try {
+      await apiRequest('/api/account/telegram/link-complete', {
+        method: 'POST',
+        body: JSON.stringify({ token: tgQueryToken }),
+      });
+      clearTelegramLinkQueryToken();
+      setTgQueryToken(null);
+      setTgPreview(null);
+      setActiveSheet(null);
+      await Promise.all([loadTelegramStatus(), refreshMe()]);
+      showToast('Đã kết nối tài khoản Telegram thành công!');
+    } catch (err) {
+      setSheetError(err instanceof Error ? err.message : 'Không thể xác nhận liên kết Telegram.');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleToggleTelegramNotify = async () => {
+    if (!tgStatus || !tgStatus.linked || tgBusy) return;
+    const nextValue = !tgStatus.notifyProducts;
+    setTgBusy(true);
+    try {
+      await apiRequest('/api/account/telegram/preferences', {
+        method: 'PATCH',
+        body: JSON.stringify({ notifyProducts: nextValue }),
+      });
+      setTgStatus({ ...tgStatus, notifyProducts: nextValue });
+      showToast(
+        nextValue
+          ? 'Đã bật thông báo sản phẩm mới & tồn kho.'
+          : 'Đã tắt thông báo sản phẩm mới & tồn kho.',
+      );
+    } catch (err) {
+      showError(err, 'Không thể cập nhật tùy chọn thông báo.');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleConfirmTelegramUnlink = async () => {
+    if (tgBusy) return;
+    setTgBusy(true);
+    try {
+      await apiRequest('/api/account/telegram/link', { method: 'DELETE' });
+      setActiveSheet(null);
+      await Promise.all([loadTelegramStatus(), refreshMe()]);
+      showToast('Đã ngắt kết nối tài khoản Telegram.');
+    } catch (err) {
+      showError(err, 'Không thể ngắt kết nối Telegram.');
+    } finally {
+      setTgBusy(false);
     }
   };
 
@@ -593,6 +799,102 @@ export function AccountHub({
         </div>
       </section>
 
+      <section className="space-y-2" aria-label="Kết nối Telegram">
+        <h2 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          Kết nối Telegram
+        </h2>
+        <div className="card-surface divide-y divide-zinc-200/70 overflow-hidden dark:divide-zinc-800/80">
+          <div className="flex min-h-[60px] flex-wrap items-center gap-3 px-3.5 py-3 sm:px-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300">
+              <Send className="h-4.5 w-4.5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium text-zinc-950 dark:text-zinc-100">
+                  Mua hàng &amp; thông báo qua Bot
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    tgStatus?.linked
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
+                      : 'bg-zinc-500/10 text-zinc-600 dark:bg-zinc-700/60 dark:text-zinc-300'
+                  }`}
+                >
+                  {tgStatus?.linked ? 'Đã kết nối' : 'Chưa kết nối'}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+                {tgStatus?.linked
+                  ? tgStatus.telegramUsername
+                    ? `@${tgStatus.telegramUsername} · Đồng bộ ví & đơn hàng`
+                    : `${tgStatus.telegramName || 'Telegram'} · Đồng bộ ví & đơn hàng`
+                  : tgStatus?.botConfigured === false
+                    ? 'Bot Telegram chưa được cấu hình'
+                    : 'Dùng chung ví, thanh toán VietQR và nhận tin hàng mới'}
+              </p>
+            </div>
+            {tgStatus?.linked ? (
+              <div className="flex shrink-0 items-center gap-2">
+                {tgStatus.botUsername && (
+                  <a
+                    href={`https://t.me/${tgStatus.botUsername}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-secondary inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Mở bot
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet('tg_unlink')}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-xl border border-red-200 bg-white px-2.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-500/10"
+                >
+                  <Unplug className="h-3.5 w-3.5" />
+                  Ngắt
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={tgBusy || tgStatus?.botConfigured === false}
+                onClick={() => void handleOpenTelegramLinkModal()}
+                className="btn-primary inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {tgBusy ? 'Đang tạo...' : 'Kết nối'}
+              </button>
+            )}
+          </div>
+
+          {tgStatus?.linked && (
+            <button
+              type="button"
+              disabled={tgBusy}
+              onClick={() => void handleToggleTelegramNotify()}
+              className="flex min-h-[52px] w-full cursor-pointer items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-zinc-50 active:bg-zinc-100/80 sm:px-4 dark:hover:bg-white/[0.04]"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300">
+                <BellRing className="h-4.5 w-4.5" />
+              </span>
+              <span className="min-w-0 flex-1 text-sm font-medium text-zinc-950 dark:text-zinc-100">
+                Thông báo sản phẩm mới &amp; thêm tồn kho
+              </span>
+              <span
+                className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  tgStatus.notifyProducts
+                    ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
+                    : 'bg-zinc-500/10 text-zinc-600 dark:bg-zinc-700/60 dark:text-zinc-300'
+                }`}
+              >
+                {tgStatus.notifyProducts ? 'Đang bật' : 'Đang tắt'}
+              </span>
+            </button>
+          )}
+        </div>
+      </section>
+
       <SupportSection isLoggedIn supportConfig={supportConfig} />
       <PoliciesSection />
 
@@ -666,6 +968,151 @@ export function AccountHub({
               </p>
             )}
           </div>
+        </Modal>
+      )}
+
+      {activeSheet === 'tg_link' && tgTokenInfo && (
+        <Modal
+          title="Kết nối tài khoản Telegram"
+          onClose={() => {
+            setActiveSheet(null);
+            setTgTokenInfo(null);
+          }}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSheet(null);
+                  setTgTokenInfo(null);
+                }}
+                className="btn-secondary min-h-[42px] cursor-pointer px-4 text-sm"
+              >
+                Đóng
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
+              Mã liên kết có hiệu lực 15 phút. Sau khi bấm <strong>Start</strong> trong Telegram, cửa sổ này sẽ tự cập nhật.
+            </p>
+            {tgTokenInfo.deepLinkUrl && (
+              <a
+                href={tgTokenInfo.deepLinkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 text-sm"
+              >
+                <Send className="h-4 w-4" />
+                Mở Bot Telegram &amp; kết nối ngay
+              </a>
+            )}
+            <div className="space-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/60">
+              <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                Hoặc gửi lệnh sau cho bot{tgTokenInfo.botUsername ? ` @${tgTokenInfo.botUsername}` : ''}:
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <code className="font-code text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                  /link {tgTokenInfo.shortCode}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLinkCode()}
+                  className="btn-secondary inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold"
+                >
+                  {copiedLinkCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedLinkCode ? 'Đã chép' : 'Sao chép'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {activeSheet === 'tg_confirm' && tgPreview && (
+        <Modal
+          title="Xác nhận kết nối Telegram"
+          onClose={() => {
+            if (tgBusy) return;
+            clearTelegramLinkQueryToken();
+            setTgQueryToken(null);
+            setTgPreview(null);
+            setActiveSheet(null);
+          }}
+          footer={
+            <div className="grid grid-cols-2 gap-2.5 sm:flex sm:justify-end">
+              <button
+                type="button"
+                disabled={tgBusy}
+                onClick={() => {
+                  clearTelegramLinkQueryToken();
+                  setTgQueryToken(null);
+                  setTgPreview(null);
+                  setActiveSheet(null);
+                }}
+                className="btn-secondary min-h-[44px] cursor-pointer px-4 text-sm"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={tgBusy}
+                onClick={() => void handleConfirmTelegramFromWeb()}
+                className="btn-primary min-h-[44px] cursor-pointer px-5 text-sm"
+              >
+                {tgBusy ? 'Đang kết nối...' : 'Xác nhận kết nối'}
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
+              Bạn muốn gắn tài khoản Telegram{' '}
+              <strong className="text-zinc-950 dark:text-zinc-100">
+                {tgPreview.telegramUsername ? `@${tgPreview.telegramUsername}` : tgPreview.telegramName}
+              </strong>{' '}
+              vào tài khoản Web <strong className="font-code">@{user.username}</strong>?
+            </p>
+            {sheetError && (
+              <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                {sheetError}
+              </p>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {activeSheet === 'tg_unlink' && (
+        <Modal
+          title="Ngắt kết nối Telegram?"
+          onClose={() => {
+            if (!tgBusy) setActiveSheet(null);
+          }}
+          footer={
+            <div className="grid grid-cols-2 gap-2.5 sm:flex sm:justify-end">
+              <button
+                type="button"
+                disabled={tgBusy}
+                onClick={() => setActiveSheet(null)}
+                className="btn-secondary min-h-[44px] cursor-pointer px-4 text-sm"
+              >
+                Giữ lại
+              </button>
+              <button
+                type="button"
+                disabled={tgBusy}
+                onClick={() => void handleConfirmTelegramUnlink()}
+                className="btn-danger min-h-[44px] cursor-pointer px-5 text-sm"
+              >
+                {tgBusy ? 'Đang ngắt...' : 'Ngắt kết nối'}
+              </button>
+            </div>
+          }
+        >
+          <p className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
+            Sau khi ngắt kết nối, bạn sẽ không thể dùng ví hoặc xem đơn hàng từ tài khoản Telegram này cho tới khi kết nối lại.
+          </p>
         </Modal>
       )}
 

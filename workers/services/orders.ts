@@ -3,6 +3,7 @@ import { createDisplayCode, createId } from '../lib/ids.ts';
 import { decryptSecret } from '../lib/crypto.ts';
 import { calculateWarrantyExpiresAt, computeRemainingWarrantyDays } from '../lib/warranty.ts';
 import { sendStructuredAdminAlert } from './notifications.ts';
+import { notifyCustomerOrderUpdate } from './telegramBroadcast.ts';
 import {
   buildVietQrUrl,
   PaymentRefusedError,
@@ -392,7 +393,12 @@ async function executePaidOrderFulfillment(
   nowMs?: number,
 ): Promise<OrderStatus | null> {
   try {
-    return await fulfillOrder(env, order.id, nowMs);
+    const status = await fulfillOrder(env, order.id, nowMs);
+    await notifyCustomerOrderUpdate(env, order.id, {
+      heading: '✅ <b>THANH TOÁN &amp; GIAO HÀNG</b>',
+      nowMs,
+    });
+    return status;
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     console.error('Paid order was not delivered', { orderId: order.id, error: detail });

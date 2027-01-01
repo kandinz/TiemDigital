@@ -5,6 +5,7 @@ import { deleteSetting, getEncryptedSetting, getSetting, setSetting } from '../l
 export type AlertTransport = (message: string, context?: Record<string, unknown>) => Promise<void>;
 
 export const TELEGRAM_WEBHOOK_STATE_KEY = 'alerts.telegram_webhook_state';
+export const TELEGRAM_WEBHOOK_VERSION = 2;
 const TELEGRAM_CALLBACK_MAX_BYTES = 64;
 const TELEGRAM_CALLBACK_TEXT_MAX_CHARS = 195;
 const TELEGRAM_FOOTER_SEPARATOR = '\n\n━━━━━━━━━━━━━━';
@@ -14,6 +15,17 @@ const utf8Encoder = new TextEncoder();
 export interface TelegramAlertConfig {
   botToken: string;
   chatId: string;
+  source: 'db' | 'env';
+}
+
+export interface TelegramBotConfig {
+  botToken: string;
+  botUsername: string;
+  adminChatId: string;
+  alertsEnabled: boolean;
+  shopEnabled: boolean;
+  broadcastEnabled: boolean;
+  broadcastChannelId: string;
   source: 'db' | 'env';
 }
 
@@ -76,6 +88,7 @@ interface TelegramApiResult {
 interface TelegramWebhookState {
   url: string;
   tokenHash: string;
+  version?: number;
 }
 
 let customAlertTransport: AlertTransport | null = null;
@@ -361,6 +374,79 @@ export function verifyTelegramWebhookSecret(expected: string, actual: string | n
 }
 
 /**
+ * Lấy đầy đủ cấu hình bot Telegram dùng chung cho cả cảnh báo quản trị, bán hàng và thông báo khách.
+ * Trả về null chỉ khi chưa cấu hình bot token.
+ */
+export async function resolveTelegramBotConfig(env: Env): Promise<TelegramBotConfig | null> {
+  const [
+    alertsEnabled,
+    dbToken,
+    dbChatId,
+    botUsername,
+    shopEnabled,
+    broadcastEnabled,
+    broadcastChannelId,
+  ] = await Promise.all([
+    getSetting<boolean>(env.DB, 'alerts.telegram_enabled', true),
+    getEncryptedSetting(env.DB, 'alerts.telegram_bot_token', env.DELIVERY_KEY),
+    getSetting<string>(env.DB, 'alerts.telegram_chat_id', ''),
+    getSetting<string>(env.DB, 'alerts.telegram_bot_username', ''),
+    getSetting<boolean>(env.DB, 'telegram.shop_enabled', true),
+    getSetting<boolean>(env.DB, 'telegram.broadcast_enabled', true),
+    getSetting<string>(env.DB, 'telegram.broadcast_channel_id', ''),
+  ]);
+
+  const botToken = (dbToken || env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (!botToken) {
+    return null;
+  }
+
+  return {
+    botToken,
+    botUsername: botUsername.trim(),
+    adminChatId: (dbChatId || env.TELEGRAM_ADMIN_CHAT_ID || '').trim(),
+    alertsEnabled: alertsEnabled !== false,
+    shopEnabled: shopEnabled !== false,
+    broadcastEnabled: broadcastEnabled !== false,
+    broadcastChannelId: broadcastChannelId.trim(),
+    source: dbToken ? 'db' : 'env',
+  };
+}
+
+/**
+ * Đọc username của bot từ DB hoặc gọi Telegram getMe một lần rồi lưu lại cache.
+ */
+export async function resolveTelegramBotUsername(env: Env, botToken: string): Promise<string> {
+  const cached = (await getSetting<string>(env.DB, 'alerts.telegram_bot_username', '')).trim();
+  if (cached) {
+    return cached;
+  }
+  const info = await fetchTelegramBotInfo(botToken);
+  const username = info.ok ? (info.username ?? '').trim() : '';
+  if (username) {
+    await setSetting(env.DB, 'alerts.telegram_bot_username', username, null, Date.now());
+  }
+  return username;
+}
+
+/**
+ * Nhận diện lỗi khách hàng đã chặn bot hoặc xóa cuộc trò chuyện để ngừng gửi lặp.
+ */
+export function isTelegramBlockedError(result: {
+  ok: boolean;
+  status?: number;
+  error?: string;
+}): boolean {
+  if (result.ok) {
+    return false;
+  }
+  if (result.status === 403) {
+    return true;
+  }
+  return /blocked|deactivated|chat not found|user is deactivated/i.test(result.error ?? '');
+}
+
+/**
  * Lấy cấu hình bot Telegram hiệu lực từ DB (ưu tiên) hoặc biến môi trường Worker.
  */
 export async function resolveTelegramAlertConfig(env: Env): Promise<TelegramAlertConfig | null> {
@@ -475,7 +561,27 @@ function buildTelegramMediaFormData(
 }
 
 /**
- * Đăng ký webhook nhận sự kiện bấm nút duyệt (callback_query) với Telegram.
+ * Đăng ký menu lệnh tiếng Việt hiển thị trong chat riêng với bot Telegram.
+ */
+export async function setTelegramBotCommands(botToken: string): Promise<TelegramApiResult> {
+  const res = await postTelegramJson(botToken, 'setMyCommands', {
+    scope: { type: 'all_private_chats' },
+    commands: [
+      { command: 'start', description: 'Mở menu cửa hàng Tiệm Digital' },
+      { command: 'shop', description: 'Xem danh mục & sản phẩm' },
+      { command: 'search', description: 'Tìm kiếm sản phẩm' },
+      { command: 'orders', description: 'Đơn hàng của tôi (Web & Telegram)' },
+      { command: 'wallet', description: 'Số dư ví & nạp tiền VietQR' },
+      { command: 'account', description: 'Kết nối tài khoản Web ↔ Telegram' },
+      { command: 'notify', description: 'Bật/tắt thông báo hàng mới & kho' },
+      { command: 'help', description: 'Hướng dẫn & kênh hỗ trợ' },
+    ],
+  });
+  return res.ok ? { ok: true, status: res.status } : { ok: false, status: res.status, error: res.description };
+}
+
+/**
+ * Đăng ký webhook nhận sự kiện tin nhắn và bấm nút inline từ Telegram.
  */
 export async function setTelegramWebhook(
   botToken: string,
@@ -485,7 +591,7 @@ export async function setTelegramWebhook(
   const res = await postTelegramJson(botToken, 'setWebhook', {
     url: webhookUrl,
     secret_token: secretToken,
-    allowed_updates: ['callback_query'],
+    allowed_updates: ['message', 'callback_query'],
   });
   return res.ok ? { ok: true, status: res.status } : { ok: false, status: res.status, error: res.description };
 }
@@ -501,7 +607,7 @@ export async function deleteTelegramWebhook(botToken: string): Promise<TelegramA
 }
 
 /**
- * Tự động đăng ký webhook Telegram một lần cho mỗi cặp (APP_ORIGIN, bot token) khi chạy HTTPS.
+ * Tự động đăng ký webhook Telegram (và menu lệnh) một lần cho mỗi cặp (APP_ORIGIN, bot token, version) khi chạy HTTPS.
  */
 export async function ensureTelegramWebhook(
   env: Env,
@@ -516,7 +622,12 @@ export async function ensureTelegramWebhook(
   const tokenHash = createHash('sha256').update(botToken).digest('hex').slice(0, 16);
   if (!force) {
     const cached = await getSetting<TelegramWebhookState | null>(env.DB, TELEGRAM_WEBHOOK_STATE_KEY, null);
-    if (cached && cached.url === webhookUrl && cached.tokenHash === tokenHash) {
+    if (
+      cached &&
+      cached.url === webhookUrl &&
+      cached.tokenHash === tokenHash &&
+      cached.version === TELEGRAM_WEBHOOK_VERSION
+    ) {
       return { ok: true, url: webhookUrl, skipped: true };
     }
   }
@@ -527,10 +638,12 @@ export async function ensureTelegramWebhook(
     return { ok: false, url: webhookUrl, error: registered.error };
   }
 
+  await setTelegramBotCommands(botToken).catch(() => undefined);
+
   await setSetting(
     env.DB,
     TELEGRAM_WEBHOOK_STATE_KEY,
-    { url: webhookUrl, tokenHash } satisfies TelegramWebhookState,
+    { url: webhookUrl, tokenHash, version: TELEGRAM_WEBHOOK_VERSION } satisfies TelegramWebhookState,
     null,
     Date.now(),
   );
@@ -568,6 +681,49 @@ export async function sendTelegramMessage(
       ...(cleanMarkup ? { reply_markup: cleanMarkup } : {}),
     };
     const retry = await postTelegramJson(botToken, 'sendMessage', fallbackPayload);
+    return retry.ok
+      ? { ok: true, status: retry.status }
+      : { ok: false, status: retry.status, error: retry.description };
+  }
+
+  return { ok: false, status: firstAttempt.status, error: firstAttempt.description };
+}
+
+/**
+ * Gửi ảnh từ URL công khai (như VietQR PNG) qua Telegram sendPhoto, tự fallback bỏ HTML nếu lỗi parse.
+ */
+export async function sendTelegramPhotoUrl(
+  botToken: string,
+  chatId: string,
+  photoUrl: string,
+  options?: {
+    caption?: string;
+    parseMode?: 'HTML';
+    replyMarkup?: TelegramInlineKeyboardMarkup;
+  },
+): Promise<TelegramApiResult> {
+  const cleanMarkup = sanitizeInlineKeyboard(options?.replyMarkup?.inline_keyboard);
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    photo: photoUrl,
+    ...(options?.caption ? { caption: options.caption } : {}),
+    ...(options?.parseMode && options?.caption ? { parse_mode: options.parseMode } : {}),
+    ...(cleanMarkup ? { reply_markup: cleanMarkup } : {}),
+  };
+
+  const firstAttempt = await postTelegramJson(botToken, 'sendPhoto', payload);
+  if (firstAttempt.ok) {
+    return { ok: true, status: firstAttempt.status };
+  }
+
+  if (options?.parseMode && options.caption && firstAttempt.status === 400 && /parse/i.test(firstAttempt.description ?? '')) {
+    const fallbackPayload: Record<string, unknown> = {
+      chat_id: chatId,
+      photo: photoUrl,
+      caption: truncateText(stripTelegramHtml(options.caption), 1024),
+      ...(cleanMarkup ? { reply_markup: cleanMarkup } : {}),
+    };
+    const retry = await postTelegramJson(botToken, 'sendPhoto', fallbackPayload);
     return retry.ok
       ? { ok: true, status: retry.status }
       : { ok: false, status: retry.status, error: retry.description };

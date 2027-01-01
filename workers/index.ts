@@ -22,6 +22,7 @@ import { adminUserRoutes } from './routes/admin/users.ts';
 import { adminSettingsRoutes } from './routes/admin/settings.ts';
 import { hubRoutes } from './routes/hub.ts';
 import { telegramRoutes } from './routes/telegram.ts';
+import { telegramAccountRoutes } from './routes/telegramAccount.ts';
 import { fulfillOrder } from './services/orders.ts';
 import { sendStructuredAdminAlert } from './services/notifications.ts';
 import { registerBuiltinAdapters } from './suppliers/adapters/builtin.ts';
@@ -65,6 +66,7 @@ app.get('/api/health', (c) => {
 app.route('/api', authRoutes);
 app.route('/api/hub', hubRoutes);
 app.route('/api/telegram', telegramRoutes);
+app.route('/api/account/telegram', telegramAccountRoutes);
 app.route('/api/catalog', catalogRoutes);
 app.route('/api/wallet', walletRoutes);
 app.route('/api/orders', orderRoutes);

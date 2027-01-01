@@ -101,6 +101,19 @@ export function buildVietQrUrl(params: {
   return `https://img.vietqr.io/image/${encodeURIComponent(bankCode)}-${encodeURIComponent(params.accountNumber)}-qr_only.svg?${query}`;
 }
 
+/** Ảnh VietQR định dạng PNG dành cho Telegram sendPhoto (không hỗ trợ SVG). */
+export function buildVietQrPngUrl(params: {
+  bankCode?: string;
+  accountNumber: string;
+  payableVnd: number;
+}): string {
+  const bankCode = params.bankCode || NAM_A_BANK_BIN;
+  const query = new URLSearchParams({
+    amount: String(params.payableVnd),
+  });
+  return `https://img.vietqr.io/image/${encodeURIComponent(bankCode)}-${encodeURIComponent(params.accountNumber)}-qr_only.png?${query}`;
+}
+
 /** Lưu phiếu thanh toán cho số tiền đã giữ. */
 export async function savePaymentIntent(
   db: D1Database,
@@ -326,6 +339,9 @@ async function isSettled(db: D1Database, transactionId: string): Promise<boolean
 
 export interface SettlePaymentResult {
   paidOrderId: string | null;
+  creditedWalletVnd: number;
+  creditedNote: string | null;
+  topupIntentId: string | null;
 }
 
 /**
@@ -394,6 +410,7 @@ async function trySettle(db: D1Database, event: PaymentEvent, nowMs: number): Pr
 
   const reference = { userId, referenceType: 'bank_inbox', referenceId: inboxId, nowMs };
   const toWallet = paysOrder ? amount - intent.payable_vnd : amount;
+  const walletNote = paysOrder ? 'Phần chuyển khoản dư của đơn hàng' : 'Chuyển khoản ngân hàng';
   if (toWallet > 0) {
     statements.push(
       ...walletCreditStatements(db, {
@@ -401,23 +418,29 @@ async function trySettle(db: D1Database, event: PaymentEvent, nowMs: number): Pr
         amountVnd: toWallet,
         entryType: 'topup',
         idempotencyKey: `bank_${transactionId}`,
-        note: paysOrder ? 'Phần chuyển khoản dư của đơn hàng' : 'Chuyển khoản ngân hàng',
+        note: walletNote,
       }),
     );
   }
-  if (paysIntent && !paysOrder && intent.discount_vnd > 0) {
+  const promoVnd = paysIntent && !paysOrder && intent.discount_vnd > 0 ? intent.discount_vnd : 0;
+  if (promoVnd > 0) {
     statements.push(
       ...walletCreditStatements(db, {
         ...reference,
-        amountVnd: intent.discount_vnd,
+        amountVnd: promoVnd,
         entryType: 'topup_promo',
-        idempotencyKey: `topup_promo_${intent.id}`,
+        idempotencyKey: `topup_promo_${intent!.id}`,
         note: 'Bù phần tiền lẻ đã bớt để nhận ra phiếu',
       }),
     );
   }
   await db.batch(statements);
-  return { paidOrderId: paysOrder && intent.order_id ? intent.order_id : null };
+  return {
+    paidOrderId: paysOrder && intent.order_id ? intent.order_id : null,
+    creditedWalletVnd: toWallet + promoVnd,
+    creditedNote: toWallet + promoVnd > 0 ? walletNote : null,
+    topupIntentId: paysIntent && !paysOrder ? intent.id : null,
+  };
 }
 
 /** Xử lý một tin báo tiền của trung tâm; nhận lại cùng một giao dịch thì không tính thêm. */
@@ -427,14 +450,14 @@ export async function settlePayment(
   nowMs: number,
 ): Promise<SettlePaymentResult> {
   if (await isSettled(db, event.transactionId)) {
-    return { paidOrderId: null };
+    return { paidOrderId: null, creditedWalletVnd: 0, creditedNote: null, topupIntentId: null };
   }
   try {
     return await trySettle(db, event, nowMs);
   } catch (error) {
     // Tin gửi lặp cùng lúc đã ghi xong, hoặc một khoản khác vừa trả phiếu này: khi đó tính lại theo trạng thái mới.
     if (await isSettled(db, event.transactionId)) {
-      return { paidOrderId: null };
+      return { paidOrderId: null, creditedWalletVnd: 0, creditedNote: null, topupIntentId: null };
     }
     console.warn('Retrying payment', {
       transactionId: event.transactionId,

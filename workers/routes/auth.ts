@@ -115,7 +115,10 @@ authRoutes.patch('/account/profile', requireAuth, async (c) => {
   if (!parsed.success) {
     return c.json({ error: 'Invalid profile data', issues: parsed.error.issues }, 400);
   }
-  const telegramChatId = parsed.data.telegramChatId?.trim() || null;
+  const telegramChatId =
+    parsed.data.telegramChatId === undefined
+      ? user.telegramChatId
+      : parsed.data.telegramChatId?.trim() || null;
   await c.env.DB.prepare(
     'UPDATE user SET name = ?1, telegramChatId = ?2, updatedAt = ?3 WHERE id = ?4',
   )

@@ -139,7 +139,7 @@ Bốn loại ticket: `fulfillment_issue`, `warranty_claim`, `payment_issue`, `ge
 
 ## Dữ liệu
 
-Cấu trúc đầy đủ ở `workers/db/schema.sql`, gồm 21 bảng:
+Cấu trúc đầy đủ ở `workers/db/schema.sql`, gồm 24 bảng:
 
 | Nhóm | Bảng |
 | --- | --- |
@@ -149,6 +149,7 @@ Cấu trúc đầy đủ ở `workers/db/schema.sql`, gồm 21 bảng:
 | Đơn hàng | `orders`, `order_items`, `delivered_items`, `supplier_purchases` |
 | Thanh toán | `payment_intents`, `bank_inbox` |
 | Hỗ trợ | `tickets`, `ticket_messages`, `ticket_attachments` |
+| Telegram | `telegram_subscribers`, `telegram_link_tokens`, `telegram_broadcasts` |
 | Hệ thống | `system_settings`, `audit_logs` |
 
 Dữ liệu mã hóa AES-256-GCM bằng khóa sinh từ `DELIVERY_KEY`: nội dung kho, hàng đã giao, phản hồi thô của NCC, API key NCC, token bot Telegram.
@@ -166,7 +167,11 @@ Dữ liệu mã hóa AES-256-GCM bằng khóa sinh từ `DELIVERY_KEY`: nội du
 | `workers/services/suppliers.ts` | Mua NCC, hỏi lại đơn chờ, đồng bộ giá và tồn kho |
 | `workers/services/tickets.ts` | Ticket, ảnh, xử lý bảo hành, thống kê |
 | `workers/services/users.ts` | Lưu hồ sơ từ hub, phiên đăng nhập |
-| `workers/services/notifications.ts` | Gửi Telegram |
+| `workers/services/catalog.ts` | Truy vấn danh mục và sản phẩm công khai dùng chung cho Web và Telegram |
+| `workers/services/notifications.ts` | Gửi Telegram, webhook, menu lệnh |
+| `workers/services/telegramLink.ts` | Liên kết tài khoản Web ↔ Telegram 2 chiều, quản lý subscriber và trạng thái hội thoại |
+| `workers/services/telegramBroadcast.ts` | Hàng đợi phát thông báo SP mới/tồn kho và thông báo giao dịch cho khách |
+| `workers/services/telegramShop.ts` | Bot cửa hàng tương tác (duyệt SP, tìm kiếm, giỏ/xác nhận, ví, VietQR PNG, đơn hàng) |
 | `workers/services/audit.ts` | Ghi nhật ký hệ thống |
 | `workers/lib/` | Hàm dùng chung: hub, đăng nhập, mã hóa, giá, bảo hành, cài đặt, mã định danh |
 
@@ -199,9 +204,9 @@ D1 giả lập trả kết quả ngay, không có độ trễ mạng. Test cho c
 | 1. Nền tảng v2, API, giao diện, test | Xong |
 | 2. Đăng nhập và nhận tiền qua hub | Xong |
 | 3. 22 adapter NCC, nhiều nguồn cho một sản phẩm | Code xong; còn phải mua thử thật từng NCC |
+| 4. Bot cửa hàng Telegram, liên kết Web ↔ Telegram, báo SP mới/tồn kho | Code xong |
 
 Chưa có:
 
 - Môi trường staging thật; cấu hình mới là khung.
 - Phân trang cho đơn hàng, ticket, người dùng và sổ cái ở trang quản trị; mỗi trang chỉ hiện 100–200 dòng mới nhất.
-- Thông báo Telegram cho khách; hệ thống mới lưu Chat ID.

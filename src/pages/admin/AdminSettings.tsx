@@ -14,10 +14,15 @@ interface SystemSettingsPayload {
   supportTelegramUrl: string;
   supportMessengerUrl: string;
   telegramAlertsEnabled: boolean;
+  telegramShopEnabled: boolean;
+  telegramBroadcastEnabled: boolean;
+  telegramBroadcastChannelId: string;
   telegramChatId: string;
   telegramHasBotToken: boolean;
   telegramBotUsername: string;
   telegramTokenSource: 'db' | 'env' | 'none';
+  telegramSubscriberCount: number;
+  telegramLinkedCount: number;
 }
 
 interface DetectedChat {
@@ -44,10 +49,15 @@ export function AdminSettings() {
       supportTelegramUrl: settings.supportTelegramUrl ?? '',
       supportMessengerUrl: settings.supportMessengerUrl ?? '',
       telegramAlertsEnabled: settings.telegramAlertsEnabled !== false,
+      telegramShopEnabled: settings.telegramShopEnabled !== false,
+      telegramBroadcastEnabled: settings.telegramBroadcastEnabled !== false,
+      telegramBroadcastChannelId: settings.telegramBroadcastChannelId ?? '',
       telegramChatId: settings.telegramChatId ?? '',
       telegramHasBotToken: Boolean(settings.telegramHasBotToken),
       telegramBotUsername: settings.telegramBotUsername ?? '',
       telegramTokenSource: settings.telegramTokenSource ?? 'none',
+      telegramSubscriberCount: Number(settings.telegramSubscriberCount ?? 0),
+      telegramLinkedCount: Number(settings.telegramLinkedCount ?? 0),
     });
   };
 
@@ -82,6 +92,9 @@ export function AdminSettings() {
           supportTelegramUrl: form.supportTelegramUrl,
           supportMessengerUrl: form.supportMessengerUrl,
           telegramAlertsEnabled: form.telegramAlertsEnabled,
+          telegramShopEnabled: form.telegramShopEnabled,
+          telegramBroadcastEnabled: form.telegramBroadcastEnabled,
+          telegramBroadcastChannelId: form.telegramBroadcastChannelId,
           telegramChatId: form.telegramChatId,
           ...(telegramBotTokenInput.trim() ? { telegramBotToken: telegramBotTokenInput.trim() } : {}),
           ...(clearTelegramToken ? { clearTelegramBotToken: true } : {}),
@@ -332,10 +345,70 @@ export function AdminSettings() {
               </div>
             )}
 
+            <div className="grid grid-cols-1 gap-3.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3.5 sm:grid-cols-2 dark:border-zinc-800 dark:bg-zinc-950/40">
+              <div className="flex items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    Cửa hàng &amp; mua hàng Telegram
+                  </div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Cho phép khách duyệt SP, liên kết ví và thanh toán VietQR ngay trên bot
+                  </div>
+                </div>
+                <Switch
+                  checked={form.telegramShopEnabled}
+                  label="Bật/tắt cửa hàng Telegram"
+                  onChange={() =>
+                    setForm({ ...form, telegramShopEnabled: !form.telegramShopEnabled })
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    Tự động báo SP mới &amp; tồn kho
+                  </div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Gửi thông báo tới người theo dõi bot và kênh công khai (nếu có)
+                  </div>
+                </div>
+                <Switch
+                  checked={form.telegramBroadcastEnabled}
+                  label="Bật/tắt thông báo SP mới và tồn kho"
+                  onChange={() =>
+                    setForm({ ...form, telegramBroadcastEnabled: !form.telegramBroadcastEnabled })
+                  }
+                />
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <label className="text-xs font-medium text-zinc-500">
+                  Channel / Nhóm thông báo công khai (tùy chọn)
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={form.telegramBroadcastChannelId}
+                    onChange={(e) =>
+                      setForm({ ...form, telegramBroadcastChannelId: e.target.value })
+                    }
+                    placeholder="VD: @tiemdigital_channel hoặc -1001234567890"
+                    className="input-field font-mono-num flex-1"
+                  />
+                  {effectiveConnected && (
+                    <span className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+                      {form.telegramSubscriberCount} theo dõi · {form.telegramLinkedCount} đã liên kết
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div className="flex items-start gap-2 border-t border-zinc-200/80 pt-3 text-[11px] text-zinc-500 dark:border-zinc-800/80 dark:text-zinc-400">
               <BellRing className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
               <span>
-                Tự động cảnh báo bằng tiếng Việt khi: có ticket/bảo hành mới, hết kho hoặc sắp hết kho, có đơn giao tay, lỗi giao hàng/NCC, biến động giá bất thường, lệch đối soát ví hằng ngày và lỗi máy chủ (500). Có thể duyệt giá, chuyển hết hàng, thử giao lại đơn và đối soát ví trực tiếp qua nút bấm trong Telegram.
+                Tự động cảnh báo quản trị khi có ticket, hết kho, đơn giao tay, biến động giá, lệch đối soát ví hoặc lỗi máy chủ (500). Đồng thời khách hàng có thể mở bot để xem danh mục, liên kết tài khoản Web, mua hàng thanh toán giống hệt Web và nhận thông báo ngay khi có sản phẩm mới hoặc thêm tồn kho.
               </span>
             </div>
           </section>

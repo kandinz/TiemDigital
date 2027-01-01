@@ -202,8 +202,13 @@ export function AdminUsers() {
           {sorted.rows.map((u) => (
             <tr key={u.id}>
               <td className="py-3.5 pr-4">
-                <div className="font-semibold text-zinc-950 dark:text-zinc-100">
-                  {u.username ?? '—'}
+                <div className="flex flex-wrap items-center gap-1.5 font-semibold text-zinc-950 dark:text-zinc-100">
+                  <span>{u.username ?? '—'}</span>
+                  {u.telegramChatId && (
+                    <span className="rounded-full border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:border-sky-400/25 dark:bg-sky-400/15 dark:text-sky-300">
+                      Telegram
+                    </span>
+                  )}
                 </div>
                 <div className="text-xs text-zinc-500">{u.name}</div>
               </td>

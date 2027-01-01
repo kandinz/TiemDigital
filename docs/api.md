@@ -39,7 +39,13 @@ Mọi endpoint nằm dưới `/api`, nhận và trả JSON, trừ chỗ tải fi
 | `GET /auth/callback/hub` | Công khai | Hub đưa người dùng về đây; đổi mã lấy hồ sơ rồi mở phiên |
 | `POST /auth/sign-out` | Công khai | Xóa phiên, trả `next` để đăng xuất cả ở hub |
 | `GET /me` | Công khai | Người dùng hiện tại và số dư ví; `user: null` khi chưa đăng nhập |
-| `PATCH /account/profile` | Khách | Sửa `name`, `telegramChatId` |
+| `PATCH /account/profile` | Khách | Sửa `name`, `telegramChatId` (bỏ qua trường `telegramChatId` thì giữ nguyên giá trị cũ) |
+| `GET /account/telegram` | Khách | Trạng thái liên kết Telegram, username bot và tùy chọn nhận thông báo hàng mới/tồn kho |
+| `POST /account/telegram/link-token` | Khách | Tạo deep-link `https://t.me/<bot>?start=link_<token>` và mã dự phòng `/link <CODE>` (hạn 15 phút, dùng 1 lần) |
+| `GET /account/telegram/link-preview?token=` | Khách | Xem trước thông tin tài khoản Telegram đang chờ xác nhận từ luồng Telegram → Web |
+| `POST /account/telegram/link-complete` | Khách | Xác nhận gắn tài khoản Telegram vào tài khoản Web đang đăng nhập (`{ token }`) |
+| `PATCH /account/telegram/preferences` | Khách | Bật/tắt `notifyProducts` cho tài khoản Telegram đã liên kết |
+| `DELETE /account/telegram/link` | Khách | Ngắt kết nối Telegram khỏi tài khoản Web hiện tại |
 | `GET /hub/:page` | Công khai | Chuyển tới trang của hub: `account`, `users`, `payments`, `bank` |
 
 Đăng nhập lỗi thì quay về `/auth?error=` với `expired`, `banned` hoặc `unavailable`.
@@ -125,11 +131,11 @@ Nội dung `POST /orders`:
 
 ## Telegram webhook
 
-`POST /telegram/webhook` nhận sự kiện bấm nút duyệt nhanh (`callback_query`) từ Telegram, không dùng cookie.
+`POST /telegram/webhook` nhận đồng thời tin nhắn mua hàng của khách (`message` trong chat riêng) và thao tác bấm nút inline (`callback_query`) từ Telegram, không dùng cookie.
 
 - Xác thực bắt buộc header `X-Telegram-Bot-Api-Secret-Token` khớp `TELEGRAM_WEBHOOK_SECRET` (hoặc HMAC-SHA256 suy dẫn từ `DELIVERY_KEY` và bot token). Sai hoặc thiếu trả mã `401`.
-- Chỉ chấp nhận thao tác từ đúng Chat ID quản trị đã cấu hình; kênh chat khác nhận popup từ chối và webhook vẫn trả `200` để Telegram không gửi lặp.
-- Hỗ trợ duyệt giá/mở bán lại (`pa`, `pk`), chuyển hết hàng thủ công (`po`), thử giao lại đơn (`or`, kèm xác nhận 2 bước `oc` → `ox` / `cx` cho đơn có giao dịch NCC `escalated_ticket`), đồng bộ NCC sản phẩm (`ps`), kiểm tra lại số dư NCC (`sb`), chạy lại đối soát ví (`fr`) và nút kiểm tra kết nối (`test:ok`).
+- **Cửa hàng khách hàng (`message` riêng & callback `tg:*`):** Hoạt động khi `telegram.shop_enabled` bật. Đồng bộ trực tiếp danh mục, sản phẩm, biến thể, trạng thái còn hàng, tìm kiếm, ví, đơn hàng và thanh toán VietQR PNG với Web. Hỗ trợ lệnh `/start`, `/shop`, `/search`, `/orders`, `/wallet`, `/account`, `/link`, `/unlink`, `/notify`, `/help`.
+- **Cảnh báo & duyệt nhanh quản trị:** Chỉ chấp nhận thao tác từ đúng Chat ID quản trị đã cấu hình (`alerts.telegram_chat_id`) khi `alerts.telegram_enabled` bật; kênh chat khác nhận popup từ chối và webhook vẫn trả `200` để Telegram không gửi lặp. Hỗ trợ duyệt giá/mở bán lại (`pa`, `pk`), chuyển hết hàng thủ công (`po`), thử giao lại đơn (`or`, kèm xác nhận 2 bước `oc` → `ox` / `cx` cho đơn có giao dịch NCC `escalated_ticket`, tự gửi cập nhật cho khách nếu đã liên kết Telegram), đồng bộ NCC sản phẩm (`ps`), kiểm tra lại số dư NCC (`sb`), chạy lại đối soát ví (`fr`) và nút kiểm tra kết nối (`test:ok`).
 
 ## Quản trị
 
@@ -215,6 +221,6 @@ Mọi endpoint dưới `/admin` yêu cầu quyền `admin`.
 
 | Endpoint | Việc làm |
 | --- | --- |
-| `GET`, `PUT /admin/settings` | Đọc, lưu cài đặt; token bot Telegram không bao giờ được trả về |
+| `GET`, `PUT /admin/settings` | Đọc, lưu cài đặt (gồm bật/tắt cửa hàng Telegram, thông báo SP mới/tồn kho, kênh thông báo công khai và thống kê subscriber/liên kết); token bot Telegram không bao giờ được trả về |
 | `POST /admin/settings/telegram/detect-chat` | Tìm Chat ID từ các tin nhắn gần đây gửi cho bot |
 | `POST /admin/settings/telegram/test` | Gửi tin thử |

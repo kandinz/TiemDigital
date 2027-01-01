@@ -21,6 +21,7 @@ import {
   sendStructuredAdminAlert,
   type TelegramInlineButton,
 } from './notifications.ts';
+import { dispatchProductBroadcast, notifyCustomerOrderUpdate } from './telegramBroadcast.ts';
 
 export const AUTO_SUPPLIER_OOS_REASON = 'No supplier offer currently has available stock';
 
@@ -977,6 +978,10 @@ async function pollPurchase(
       )
       .bind(row.order_id, nowMs)
       .run();
+    await notifyCustomerOrderUpdate(env, row.order_id, {
+      heading: '📦 <b>ĐƠN HÀNG ĐÃ ĐƯỢC GIAO</b>',
+      nowMs,
+    });
     return 'completed';
   }
   return 'waiting';
@@ -1597,6 +1602,7 @@ async function syncProductOffersInternal(
         actionLabel: 'Quản trị → Sản phẩm',
         actionPath: '/admin/products',
       });
+      await dispatchProductBroadcast(env, { kind: 'restock', productId: product.id, nowMs });
       return {
         updated: true,
         paused: false,
